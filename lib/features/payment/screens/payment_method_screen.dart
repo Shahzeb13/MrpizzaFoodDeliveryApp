@@ -23,10 +23,13 @@ class PaymentMethodScreen extends ConsumerWidget {
     final feeAsync = branchId == null
         ? const AsyncValue<double?>.data(null)
         : ref.watch(branchDeliveryFeeProvider(branchId));
+    // No tax: checkout no longer applies tax, so the amount due here must
+    // match it — subtotal + delivery fee (+ discount).
     final totals = OrderTotals(
       subtotal: cart.subtotal,
       orderType: checkout.orderType,
       branchDeliveryFee: feeAsync.valueOrNull ?? 0,
+      taxEnabled: false,
     );
 
     final selection = ref.watch(discountSelectionProvider);

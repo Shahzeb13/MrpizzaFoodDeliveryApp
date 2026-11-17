@@ -181,4 +181,69 @@ void main() {
     expect(state.branch, isNull);
     expect(state.branchIsNearest, isFalse);
   });
+
+  group('isOutsideDeliveryArea and distanceToNearestBranch', () {
+    test('isOutsideDeliveryArea is false for Abbottabad address within 25km', () {
+      final isOutside = isOutsideDeliveryArea(
+        latitude: addressNearAbbottabad.latitude,
+        longitude: addressNearAbbottabad.longitude,
+        branches: [abbottabad, mansehra],
+      );
+      expect(isOutside, isFalse);
+    });
+
+    test('isOutsideDeliveryArea is false for Mansehra address within 25km', () {
+      final isOutside = isOutsideDeliveryArea(
+        latitude: addressNearMansehra.latitude,
+        longitude: addressNearMansehra.longitude,
+        branches: [abbottabad, mansehra],
+      );
+      expect(isOutside, isFalse);
+    });
+
+    test('isOutsideDeliveryArea is true for Lahore address (> 300km away)', () {
+      final isOutside = isOutsideDeliveryArea(
+        latitude: 31.5204,
+        longitude: 74.3587,
+        branches: [abbottabad, mansehra],
+      );
+      expect(isOutside, isTrue);
+
+      final distance = distanceToNearestBranch(
+        latitude: 31.5204,
+        longitude: 74.3587,
+        branches: [abbottabad, mansehra],
+      );
+      expect(distance, isNotNull);
+      expect(distance! > 25.0, isTrue);
+    });
+
+    test('isOutsideDeliveryArea is false for address without coordinates', () {
+      final isOutside = isOutsideDeliveryArea(
+        latitude: null,
+        longitude: null,
+        branches: [abbottabad, mansehra],
+      );
+      expect(isOutside, isFalse);
+    });
+
+    test('isOutsideDeliveryArea is false when branches have no coordinates', () {
+      const uncoordinatedBranch = Branch(id: 'branch-x', name: 'No Coords');
+      final isOutside = isOutsideDeliveryArea(
+        latitude: 31.5204,
+        longitude: 74.3587,
+        branches: [uncoordinatedBranch],
+      );
+      expect(isOutside, isFalse);
+    });
+
+    test('isOutsideDeliveryArea is false when branch list is empty', () {
+      final isOutside = isOutsideDeliveryArea(
+        latitude: 31.5204,
+        longitude: 74.3587,
+        branches: const <Branch>[],
+      );
+      expect(isOutside, isFalse);
+    });
+  });
 }

@@ -19,20 +19,34 @@ enum OrderType {
 /// by each branch manager in `store_settings`, and the two branches do not
 /// charge the same. [branchDeliveryFee] must come from the branch that will
 /// fulfil this order, not from a default.
+///
+/// Tax is the same story: each branch can switch it off or set its own
+/// percentage in `store_settings`. A branch that has not been configured yet
+/// falls back to the rate below, which is the rate every order so far has
+/// carried — dropping it silently would understate the total the till expects.
 class OrderTotals {
   static const double taxRate = 0.08;
 
   final double subtotal;
-  final double tax;
   final double deliveryFee;
+
+  /// False when the branch has switched tax off in the admin dashboard.
+  final bool taxEnabled;
+
+  /// The branch's rate as a percentage: 8 means 8%.
+  final double taxRatePercent;
 
   OrderTotals({
     required this.subtotal,
     required OrderType orderType,
     required double branchDeliveryFee,
-  })  : tax = subtotal * taxRate,
+    this.taxEnabled = true,
+    double? taxRatePercent,
+  })  : taxRatePercent = taxRatePercent ?? taxRate * 100,
         deliveryFee =
             orderType == OrderType.pickup ? 0.0 : branchDeliveryFee;
+
+  double get tax => taxEnabled ? subtotal * taxRatePercent / 100 : 0.0;
 
   double get total => subtotal + tax + deliveryFee;
 }

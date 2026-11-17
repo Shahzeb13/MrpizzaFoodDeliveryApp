@@ -880,8 +880,13 @@ class CartFloatingBar extends ConsumerWidget {
 
     if (cart.items.isEmpty) return const SizedBox.shrink();
 
+    // The bottom inset keeps the bar clear of the Android gesture bar. It
+    // matters now that the bar sits in the page's own Column (home feed) and
+    // not only as an overlay pinned above the system chrome.
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 16 + bottomInset),
       child: Container(
         height: 68,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

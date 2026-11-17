@@ -30,7 +30,7 @@ String formatPoints(int points) {
 /// therefore left exactly as it was — pretending to have already deducted a
 /// discount that has not been granted would be the one number that can disagree
 /// with the till.
-class SpendPointsControl extends ConsumerWidget {
+class SpendPointsControl extends ConsumerStatefulWidget {
   const SpendPointsControl({
     super.key,
     required this.points,
@@ -52,17 +52,33 @@ class SpendPointsControl extends ConsumerWidget {
   final String? disabledReason;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SpendPointsControl> createState() =>
+      _SpendPointsControlState();
+}
+
+class _SpendPointsControlState extends ConsumerState<SpendPointsControl> {
+  /// Owned here so "Change" on the applied band can put the cursor straight
+  /// into the number field.
+  final _stepperFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _stepperFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final balanceAsync = ref.watch(loyaltyBalanceProvider);
 
     return MrCard(
       padding: const EdgeInsets.all(16),
       borderRadius: BorderRadius.circular(18),
-      child: !enabled
+      child: !widget.enabled
           ? _ControlMessage(
               icon: Icons.lock_outline_rounded,
               title: 'Use your points',
-              detail: disabledReason ??
+              detail: widget.disabledReason ??
                   'Points cannot be used on this order right now.',
             )
           : balanceAsync.when(
@@ -109,6 +125,7 @@ class SpendPointsControl extends ConsumerWidget {
     final maxSpendable = loyalty.balance;
     final conversion = loyalty.settings.redemptionRateLabel;
     final redemptionValue = loyalty.settings.redemptionValue ?? 0;
+    final isApplied = widget.points > 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -136,20 +153,33 @@ class SpendPointsControl extends ConsumerWidget {
             ),
           ],
         ),
+        if (isApplied) ...[
+          const SizedBox(height: 14),
+          _AppliedBand(
+            points: widget.points,
+            maxSpendable: maxSpendable,
+            redemptionValue: redemptionValue,
+            onChange: () => _stepperFocus.requestFocus(),
+            onRemove: () => widget.onChanged(0),
+          ),
+        ],
         const SizedBox(height: 16),
         _PointsStepper(
-          points: points,
+          points: widget.points,
           maxSpendable: maxSpendable,
-          onChanged: onChanged,
+          focusNode: _stepperFocus,
+          onChanged: widget.onChanged,
         ),
-        const SizedBox(height: 12),
-        _PreviewRow(
-          points: points,
-          maxSpendable: maxSpendable,
-          redemptionValue: redemptionValue,
-          onUseAll: () => onChanged(maxSpendable),
-          onClear: () => onChanged(0),
-        ),
+        if (!isApplied) ...[
+          const SizedBox(height: 12),
+          _PreviewRow(
+            points: widget.points,
+            maxSpendable: maxSpendable,
+            redemptionValue: redemptionValue,
+            onUseAll: () => widget.onChanged(maxSpendable),
+            onClear: () => widget.onChanged(0),
+          ),
+        ],
         const SizedBox(height: 10),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -159,8 +189,12 @@ class SpendPointsControl extends ConsumerWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Tap the number to type how many you want. Applied to your '
-                'total as soon as you place the order.',
+                isApplied
+                    ? 'Applied to this order. Change the number above or remove '
+                        'it — the exact spend is settled when you place the '
+                        'order.'
+                    : 'Type a number and press done to apply it. Applied to '
+                        'your total as soon as you place the order.',
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
@@ -185,11 +219,16 @@ class _PointsStepper extends StatefulWidget {
     required this.points,
     required this.maxSpendable,
     required this.onChanged,
+    this.focusNode,
   });
 
   final int points;
   final int maxSpendable;
   final ValueChanged<int> onChanged;
+
+  /// Supplied by the parent so the applied band's "Change" button can put the
+  /// cursor into this field. When absent the stepper makes its own.
+  final FocusNode? focusNode;
 
   @override
   State<_PointsStepper> createState() => _PointsStepperState();
@@ -197,7 +236,9 @@ class _PointsStepper extends StatefulWidget {
 
 class _PointsStepperState extends State<_PointsStepper> {
   final _controller = TextEditingController();
-  final _focus = FocusNode();
+  final _ownFocus = FocusNode();
+
+  FocusNode get _focus => widget.focusNode ?? _ownFocus;
 
   @override
   void initState() {
@@ -222,7 +263,7 @@ class _PointsStepperState extends State<_PointsStepper> {
   @override
   void dispose() {
     _controller.dispose();
-    _focus.dispose();
+    _ownFocus.dispose();
     super.dispose();
   }
 
@@ -311,6 +352,107 @@ class _PointsStepperState extends State<_PointsStepper> {
               : () => _step(1),
         ),
       ],
+    );
+  }
+}
+
+/// The confirmation that points are on the order, shown once they are.
+///
+/// It is driven by the same number the checkout holds, so it can never claim an
+/// application that is not real: when the points go back to zero the band is
+/// gone with them. The saving stays worded as a ceiling for the same reason the
+/// rest of the control is — the database settles the exact spend.
+class _AppliedBand extends StatelessWidget {
+  const _AppliedBand({
+    required this.points,
+    required this.maxSpendable,
+    required this.redemptionValue,
+    required this.onChange,
+    required this.onRemove,
+  });
+
+  final int points;
+  final int maxSpendable;
+  final double redemptionValue;
+  final VoidCallback onChange;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final upperBound = points * redemptionValue;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+      decoration: BoxDecoration(
+        color: AppColors.success.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.success.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.check_circle_rounded,
+            size: 18,
+            color: AppColors.success,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Applied',
+                  style: TextStyle(
+                    fontFamily: AppTheme.fontFamily,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    color: AppColors.success,
+                  ),
+                ),
+                Text(
+                  '${formatPoints(points)} points · up to '
+                  'Rs ${upperBound.toInt()} off this order',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          _BandAction(label: 'Change', onTap: onChange),
+          _BandAction(label: 'Remove', onTap: onRemove),
+        ],
+      ),
+    );
+  }
+}
+
+/// A compact text action on the applied band.
+class _BandAction extends StatelessWidget {
+  const _BandAction({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: AppColors.primary,
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontFamily: AppTheme.fontFamily,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
     );
   }
 }

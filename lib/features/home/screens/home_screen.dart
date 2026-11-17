@@ -75,7 +75,6 @@ class _HomeFeedViewState extends ConsumerState<HomeFeedView>
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_handleScroll);
 
     // Ask for a delivery location on first view. It is a modal the customer can
     // dismiss, so browsing the menu is never blocked.
@@ -120,11 +119,10 @@ class _HomeFeedViewState extends ConsumerState<HomeFeedView>
   void _handleTabSelection() {
     // The only job here is keeping [_selectedCategoryIndex] in step, so the
     // chips repaint whenever the controller actually moved — whatever moved it
-    // (a chip tap, a scroll-sync animateTo) repaints through the same path.
-    // Scrolling is deliberately NOT done in here: _handleScroll reports the
-    // category the customer is dragging over with animateTo, and an
-    // ensureVisible fired from that call would yank the feed back on top of
-    // their finger. The feed only jumps when a chip is tapped.
+    // (a chip tap, the animateTo fired alongside it) repaints through the same
+    // path. Scrolling the feed is deliberately NOT done in here: the feed only
+    // jumps when a chip is tapped, so a customer dragging the list is never
+    // yanked back under their finger.
     final index = _tabController?.index ?? 0;
     if (index == _selectedCategoryIndex) return;
     if (mounted) {
@@ -135,9 +133,9 @@ class _HomeFeedViewState extends ConsumerState<HomeFeedView>
   }
 
   void _scrollToCategory(MenuCategory category) {
-    // One programmatic scroll at a time: the scroll-driven tab sync would
-    // otherwise start a second ensureVisible over the first one's target and
-    // the feed lurches under the customer's finger.
+    // One programmatic scroll at a time: two overlapping ensureVisible calls
+    // would fight over their targets and the feed lurches under the
+    // customer's finger.
     if (_isProgrammaticScroll) return;
     final key = _categoryKeys[category.id];
     if (key != null && key.currentContext != null) {
@@ -149,27 +147,6 @@ class _HomeFeedViewState extends ConsumerState<HomeFeedView>
       ).then((_) {
         _isProgrammaticScroll = false;
       });
-    }
-  }
-
-  void _handleScroll() {
-    if (_isProgrammaticScroll) return;
-
-    final categories = ref.read(menuCategoriesProvider);
-    for (int i = 0; i < categories.length; i++) {
-      final key = _categoryKeys[categories[i].id];
-      if (key?.currentContext != null) {
-        final renderObj = key!.currentContext!.findRenderObject();
-        if (renderObj is RenderBox) {
-          final position = renderObj.localToGlobal(Offset.zero);
-          if (position.dy >= 80 && position.dy <= 260) {
-            if (_tabController?.index != i) {
-              _tabController?.animateTo(i);
-            }
-            break;
-          }
-        }
-      }
     }
   }
 
@@ -445,11 +422,12 @@ class _HomeFeedViewState extends ConsumerState<HomeFeedView>
           ),
         ),
       ),
-      body: Stack(
+      body: Column(
         children: [
-          CustomScrollView(
-            controller: _scrollController,
-            slivers: [
+          Expanded(
+            child: CustomScrollView(
+              controller: _scrollController,
+              slivers: [
               // Elevated Neumorphic Mr. Pizza Brand Card matching reference screenshot
               SliverToBoxAdapter(
                 child: Padding(
@@ -586,24 +564,16 @@ class _HomeFeedViewState extends ConsumerState<HomeFeedView>
               const SliverToBoxAdapter(
                 child: CustomerReviewsSection(),
               ),
-
-              // Room for the live order bar stacked above the cart bar. Sized
-              // for the worst case (both visible) so the scroll never jumps when
-              // one of them appears or disappears.
-              const SliverToBoxAdapter(
-                child: SizedBox(height: 170),
-              ),
-            ],
+              ],
+            ),
           ),
 
-          // Live order bar above the cart bar
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: LiveOrderBottomBars(
-              onCheckout: () => startCheckoutGuarded(context, ref),
-            ),
+          // Live order bar above the cart bar, laid out BELOW the feed rather
+          // than stacked over it: the old overlay needed a fixed spacer
+          // reserving its height, which showed as a blank band under the
+          // reviews whenever neither bar was showing.
+          LiveOrderBottomBars(
+            onCheckout: () => startCheckoutGuarded(context, ref),
           ),
         ],
       ),

@@ -31,6 +31,16 @@ class RiderDelivery {
   /// the money, which is what makes an unpaid job visible instead of silent.
   final String? paymentStatus;
 
+  /// The order's own status at read time. Null while the database has not
+  /// been upgraded (the column arrives with the cancel-cleanup migration),
+  /// which the app treats as "unknown" rather than guessing.
+  final String? orderStatus;
+
+  /// True when the SHOP ended this assignment — a cancel or an unassign —
+  /// rather than the rider declining. The database stamps it on both, which is
+  /// what lets the app tell the rider why a job vanished from their list.
+  final bool unassignedByAdmin;
+
   const RiderDelivery({
     required this.assignmentId,
     required this.orderId,
@@ -50,6 +60,8 @@ class RiderDelivery {
     required this.deliveredAt,
     this.paymentMethod,
     this.paymentStatus,
+    this.orderStatus,
+    this.unassignedByAdmin = false,
   });
 
   factory RiderDelivery.fromAssignmentRow(Map<String, dynamic> row) {
@@ -72,6 +84,10 @@ class RiderDelivery {
       deliveredAt: parseAssignmentTimestamp(row['delivered_at']),
       paymentMethod: row['payment_method'] as String?,
       paymentStatus: row['payment_status'] as String?,
+      orderStatus: row['order_status'] as String?,
+      unassignedByAdmin: row['unassigned_by_admin'] is bool
+          ? row['unassigned_by_admin'] as bool
+          : false,
     );
   }
 
@@ -81,6 +97,15 @@ class RiderDelivery {
   /// A job this rider is currently doing.
   bool get isActive =>
       assignmentStatus == 'accepted' || assignmentStatus == 'picked_up';
+
+  /// A job the shop took back rather than the rider declining: a cancel or an
+  /// unassign stamps `declined` + `unassigned_by_admin`, and the rider is
+  /// owed a sentence about it instead of a job that silently disappears.
+  bool get isRevokedByAdmin => assignmentStatus == 'declined' && unassignedByAdmin;
+
+  /// The rider had already collected the food when the shop took the job
+  /// back, so the order has to travel back to the branch with them.
+  bool get needsFoodReturn => isRevokedByAdmin && pickedUpAt != null;
 
   /// A job that has ended, one way or another.
   ///

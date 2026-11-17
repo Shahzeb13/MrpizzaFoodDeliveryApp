@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/routing/route_guard.dart';
+import '../../../core/storage/local_storage.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/widgets.dart';
 import '../../../widgets/app_drawer.dart';
@@ -102,13 +103,51 @@ class RiderScreen extends ConsumerWidget {
   }
 }
 
-class _RiderDashboard extends ConsumerWidget {
+class _RiderDashboard extends ConsumerStatefulWidget {
   const _RiderDashboard({required this.details});
 
   final RiderDetails details;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_RiderDashboard> createState() => _RiderDashboardState();
+}
+
+class _RiderDashboardState extends ConsumerState<_RiderDashboard> {
+  final Set<String> _dismissedRevokedIds = {};
+  bool _dismissalsLoaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDismissedRevocations();
+  }
+
+  Future<void> _loadDismissedRevocations() async {
+    await LocalStore.instance.ready();
+    final stored = LocalStore.instance
+        .readString(localStorageRiderDismissedRevokedKey);
+    final ids = stored == null
+        ? const <String>[]
+        : stored.split(',').where((id) => id.isNotEmpty);
+    if (!mounted) return;
+    setState(() {
+      _dismissedRevokedIds.addAll(ids);
+      _dismissalsLoaded = true;
+    });
+  }
+
+  Future<void> _dismissRevokedDelivery(String assignmentId) async {
+    setState(() => _dismissedRevokedIds.add(assignmentId));
+    await LocalStore.instance.ready();
+    final ids = _dismissedRevokedIds.toList()..sort();
+    await LocalStore.instance.writeString(
+      localStorageRiderDismissedRevokedKey,
+      ids.join(','),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final deliveriesAsync = ref.watch(riderDeliveriesProvider);
 
     return RefreshIndicator(
@@ -126,8 +165,15 @@ class _RiderDashboard extends ConsumerWidget {
         ),
         data: (deliveries) {
           final offers = pendingOffersFor(deliveries);
-          final active = activeDeliveryFor(deliveries);
+          // Every active job, not just the first: a rider may hold more than
+          // one at a time now (per-branch max_active_rider_orders, default 2).
+          final actives = activeDeliveriesFor(deliveries);
           final history = deliveredHistoryFor(deliveries);
+          final revoked = _dismissalsLoaded
+              ? revokedDeliveriesFor(deliveries)
+                  .where((d) => !_dismissedRevokedIds.contains(d.assignmentId))
+                  .toList()
+              : <RiderDelivery>[];
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -137,10 +183,21 @@ class _RiderDashboard extends ConsumerWidget {
 
               const SizedBox(height: 24),
 
-              if (active != null) ...[
-                const Text(
-                  'Current Delivery',
-                  style: TextStyle(
+              if (revoked.isNotEmpty) ...[
+                for (final delivery in revoked) ...[
+                  _RevokedDeliveryCard(
+                    delivery: delivery,
+                    onDismiss: () =>
+                        _dismissRevokedDelivery(delivery.assignmentId),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ],
+
+              if (actives.isNotEmpty) ...[
+                Text(
+                  actives.length == 1 ? 'Current Delivery' : 'Current Deliveries',
+                  style: const TextStyle(
                     fontFamily: 'PlusJakartaSans',
                     fontSize: 18,
                     fontWeight: FontWeight.w900,
@@ -148,8 +205,11 @@ class _RiderDashboard extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _ActiveDeliveryCard(delivery: active),
-                const SizedBox(height: 24),
+                for (final active in actives) ...[
+                  _ActiveDeliveryCard(delivery: active),
+                  const SizedBox(height: 12),
+                ],
+                const SizedBox(height: 12),
               ],
               if (offers.isNotEmpty) ...[
                 const Text(
@@ -168,7 +228,7 @@ class _RiderDashboard extends ConsumerWidget {
                     )),
                 const SizedBox(height: 14),
               ],
-              if (active == null && offers.isEmpty) ...[
+              if (actives.isEmpty && offers.isEmpty) ...[
                 const SizedBox(height: 16),
                 // Circular Debossed Bicycle Indicator & Status
                 Center(
@@ -270,13 +330,94 @@ class _RiderDashboard extends ConsumerWidget {
   }
 }
 
+/// The notice a rider gets when the shop takes a job back — a cancel or an
+/// unassign. The rider declined nothing, so the card explains what happened
+/// in one sentence, and tells them plainly to bring the food back when they
+/// had already collected it. Dismissed with "Got it".
+class _RevokedDeliveryCard extends StatelessWidget {
+  const _RevokedDeliveryCard({
+    required this.delivery,
+    required this.onDismiss,
+  });
+
+  final RiderDelivery delivery;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final orderCancelled = delivery.orderStatus == 'cancelled';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.warning.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.40)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.cancel_rounded,
+                  size: 18, color: AppColors.warning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  orderCancelled
+                      ? 'Order cancelled by the shop'
+                      : 'Order removed from your list',
+                  style: const TextStyle(
+                    fontFamily: 'PlusJakartaSans',
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13.5,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: onDismiss,
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(Icons.close_rounded,
+                      size: 18, color: AppColors.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            delivery.billNumber.isEmpty
+                ? 'The order you had accepted is no longer yours to deliver.'
+                : 'Order ${delivery.billNumber} is no longer yours to deliver.',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: AppColors.textPrimary),
+          ),
+          if (delivery.needsFoodReturn) ...[
+            const SizedBox(height: 6),
+            Text(
+              'You already collected the food — please return it to '
+              '${delivery.branchName.isNotEmpty ? delivery.branchName : 'the branch'}.',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: AppColors.warning, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Lifetime delivery count.
 ///
 /// Deliberately no money figure. Riders are paid a fixed monthly salary by the
 /// branch, so a per-delivery rate times a count is a number nobody agreed to
 /// and that the branch cannot honour. Only the count, which is a fact.
-class _TotalsStrip extends ConsumerWidget {
-  const _TotalsStrip();
+class _TotalsStrip extends ConsumerWidget {  const _TotalsStrip();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

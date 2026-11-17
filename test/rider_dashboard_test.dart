@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mrpizza/core/storage/local_storage.dart';
 import 'package:mrpizza/core/theme/app_theme.dart';
 import 'package:mrpizza/features/auth/data/auth_repository.dart';
 import 'package:mrpizza/features/auth/providers/auth_provider.dart';
@@ -77,6 +79,8 @@ RiderDelivery _delivery({
   double? latitude = 34.1688,
   double? longitude = 73.2215,
   String? deliveredAt,
+  String? orderStatus,
+  bool unassignedByAdmin = false,
 }) =>
     RiderDelivery(
       assignmentId: id,
@@ -95,6 +99,8 @@ RiderDelivery _delivery({
       assignedAt: DateTime(2026, 9, 28, 10),
       pickedUpAt: null,
       deliveredAt: deliveredAt == null ? null : DateTime.parse(deliveredAt),
+      orderStatus: orderStatus,
+      unassignedByAdmin: unassignedByAdmin,
     );
 
 Widget _app(_FakeRiderRepository repository) => ProviderScope(
@@ -118,6 +124,11 @@ Future<void> _settle(WidgetTester tester, Widget app) async {
 }
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    LocalStore.resetForTest();
+  });
+
   testWidgets(
       'a rider with no record is told to contact the branch, not shown a blank screen',
       (tester) async {
@@ -286,6 +297,37 @@ void main() {
 
     expect(find.textContaining('Could not load'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets(
+      'dismissing a shop cancellation once keeps it gone after another login',
+      (tester) async {
+    final repository = _FakeRiderRepository(
+      details: _details,
+      deliveries: [
+        _delivery(
+          status: 'declined',
+          id: 'revoked-1',
+          orderStatus: 'cancelled',
+          unassignedByAdmin: true,
+        )
+      ],
+    );
+    await _settle(tester, _app(repository));
+
+    expect(find.text('Order cancelled by the shop'), findsOneWidget);
+
+    await tester.tap(find.byWidgetPredicate((widget) =>
+        widget is Icon && widget.icon == Icons.close_rounded && widget.size == 18));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Order cancelled by the shop'), findsNothing);
+
+    LocalStore.resetForTest();
+    await _settle(tester, _app(repository));
+
+    expect(find.text('Order cancelled by the shop'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }
 

@@ -37,6 +37,36 @@ class Branch {
       Geo.haversineKm(lat1, lon1, lat2, lon2);
 }
 
+/// Whether a branch charges tax, and at what percentage, from `store_settings`.
+///
+/// The rate is a percentage (8 means 8%), matching what the dashboard card
+/// writes. The defaults mirror the app's historical behaviour — tax on at 8% —
+/// so a branch without a settings row, or a deployment where the columns do not
+/// exist yet, keeps charging what it always charged instead of silently
+/// changing the prices customers see.
+class BranchTaxSettings {
+  final bool enabled;
+  final double ratePercent;
+
+  const BranchTaxSettings({
+    required this.enabled,
+    required this.ratePercent,
+  });
+
+  static const BranchTaxSettings defaults =
+      BranchTaxSettings(enabled: true, ratePercent: 8);
+
+  factory BranchTaxSettings.fromRow(Map<String, dynamic>? row) {
+    if (row == null) return defaults;
+    final rate = row['tax_rate'];
+    final enabledRaw = row['tax_enabled'];
+    return BranchTaxSettings(
+      enabled: enabledRaw is bool ? enabledRaw : true,
+      ratePercent: rate is num ? rate.toDouble() : defaults.ratePercent,
+    );
+  }
+}
+
 /// Outcome of trying to pick the branch nearest to a delivery address.
 ///
 /// [isNearestToAddress] is false whenever we could not prove a branch was the
@@ -104,4 +134,56 @@ class BranchSelection {
       isNearestToAddress: false,
     );
   }
+}
+
+/// How far a branch will carry an order, in a straight line.
+///
+/// The branches serve Abbottabad and Mansehra; 25 km around each covers both
+/// cities with room to spare, while a city the shop has never delivered to —
+/// Lahore is more than 300 km away — reads as unmistakably outside. It is a
+/// straight-line coverage check ("is this even our city?"), not a route
+/// estimate, and it is derived from real branch coordinates rather than an
+/// invented area table.
+const double branchDeliveryRadiusKm = 25.0;
+
+/// Straight-line km from the point to the nearest branch that has
+/// coordinates, or null.
+///
+/// Null when the point or every branch lacks coordinates: coverage cannot be
+/// judged, and callers must never refuse an order they could not measure.
+double? distanceToNearestBranch({
+  required double? latitude,
+  required double? longitude,
+  required List<Branch> branches,
+}) {
+  if (latitude == null || longitude == null) return null;
+  double? nearest;
+  for (final branch in branches) {
+    final distance = branch.distanceTo(latitude, longitude);
+    if (distance == null) continue;
+    if (nearest == null || distance < nearest) nearest = distance;
+  }
+  return nearest;
+}
+
+/// True when the point is measurably beyond EVERY branch's delivery radius.
+///
+/// Only coordinates on both sides can prove "outside", so a point the app
+/// could not locate (a typed address that never geocoded, branch rows without
+/// coordinates) reads false — the app must not refuse an order it could not
+/// measure. Measured against the NEAREST branch on purpose: the question is
+/// whether the customer's area is served at all. An in-area address paired
+/// with a far branch is a branch-selection matter, and the delivery note on
+/// checkout already names the branch that will actually fulfil the order.
+bool isOutsideDeliveryArea({
+  required double? latitude,
+  required double? longitude,
+  required List<Branch> branches,
+}) {
+  final nearest = distanceToNearestBranch(
+    latitude: latitude,
+    longitude: longitude,
+    branches: branches,
+  );
+  return nearest != null && nearest > branchDeliveryRadiusKm;
 }

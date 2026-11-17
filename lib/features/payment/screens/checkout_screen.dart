@@ -555,6 +555,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// routed automatically, and only a genuine choice between several branches
   /// asks the customer.
   Branch? _resolveBranchOrAskCustomer(CheckoutState checkout) {
+    final pin = ref.read(locationProvider);
+    final addresses =
+        ref.read(addressesFutureProvider).value ?? const <UserAddress>[];
+    final defaultAddr = defaultSavedAddress(addresses);
+    final customerLat = checkout.isDelivery
+        ? checkout.address?.latitude
+        : (pin.latitude ?? defaultAddr?.latitude);
+    final customerLng = checkout.isDelivery
+        ? checkout.address?.longitude
+        : (pin.longitude ?? defaultAddr?.longitude);
+
+    if (isOutsideDeliveryArea(
+      latitude: customerLat,
+      longitude: customerLng,
+      branches: _loadedBranches,
+    )) {
+      _showMessage(
+        checkout.isDelivery
+            ? 'This address is outside our delivery area. We deliver in Abbottabad and Mansehra.'
+            : 'Your location is outside our service area. Our branches are in Abbottabad and Mansehra.',
+        isError: true,
+      );
+      return null;
+    }
+
     if (checkout.branch == null) {
       _syncCheckout();
       checkout = ref.read(checkoutProvider);
@@ -684,6 +709,32 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Future<void> _choosePaymentMethod() async {
     if (_isPlacingOrder) return;
 
+    final checkout = ref.read(checkoutProvider);
+    final pin = ref.read(locationProvider);
+    final addresses =
+        ref.read(addressesFutureProvider).value ?? const <UserAddress>[];
+    final defaultAddr = defaultSavedAddress(addresses);
+    final customerLat = checkout.isDelivery
+        ? checkout.address?.latitude
+        : (pin.latitude ?? defaultAddr?.latitude);
+    final customerLng = checkout.isDelivery
+        ? checkout.address?.longitude
+        : (pin.longitude ?? defaultAddr?.longitude);
+
+    if (isOutsideDeliveryArea(
+      latitude: customerLat,
+      longitude: customerLng,
+      branches: _loadedBranches,
+    )) {
+      _showMessage(
+        checkout.isDelivery
+            ? 'This address is outside our delivery area. We deliver in Abbottabad and Mansehra. Please choose another address or switch to pickup.'
+            : 'Your location is outside our service area. Our branches are in Abbottabad and Mansehra.',
+        isError: true,
+      );
+      return;
+    }
+
     while (mounted) {
       final choice = await context.push<PaymentChoice>('/payment-method');
       if (choice == null) return;
@@ -758,6 +809,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final userId = ref.read(currentUserIdProvider);
     if (userId == null) return null;
 
+    final pin = ref.read(locationProvider);
+    final addresses =
+        ref.read(addressesFutureProvider).value ?? const <UserAddress>[];
+    final defaultAddr = defaultSavedAddress(addresses);
+    final customerLat = checkout.isDelivery
+        ? checkout.address?.latitude
+        : (pin.latitude ?? defaultAddr?.latitude);
+    final customerLng = checkout.isDelivery
+        ? checkout.address?.longitude
+        : (pin.longitude ?? defaultAddr?.longitude);
+
+    if (isOutsideDeliveryArea(
+      latitude: customerLat,
+      longitude: customerLng,
+      branches: _loadedBranches,
+    )) {
+      _showMessage(
+        checkout.isDelivery
+            ? 'This address is outside our delivery area. We deliver in Abbottabad and Mansehra. Please choose another address or switch to pickup.'
+            : 'Your location is outside our service area. Our branches are in Abbottabad and Mansehra.',
+        isError: true,
+      );
+      return null;
+    }
+
     final branch = _resolveBranchOrAskCustomer(checkout);
     if (branch == null) return null;
     var resolvedCheckout = ref.read(checkoutProvider);
@@ -772,8 +848,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       // The unfiltered list is used deliberately: the address currently applied
       // to the location is a perfectly good delivery address, and hiding it
       // here could leave a customer with exactly one saved place unable to order.
-      final addresses =
-          ref.read(addressesFutureProvider).value ?? const <UserAddress>[];
       final fallback = defaultSavedAddress(addresses);
 
       if (fallback == null) {
@@ -785,6 +859,27 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           .read(checkoutProvider.notifier)
           .selectAddress(fallback, branches: _loadedBranches);
       resolvedCheckout = ref.read(checkoutProvider);
+    }
+
+    final finalLat = resolvedCheckout.isDelivery
+        ? resolvedCheckout.address?.latitude
+        : (pin.latitude ?? defaultAddr?.latitude);
+    final finalLng = resolvedCheckout.isDelivery
+        ? resolvedCheckout.address?.longitude
+        : (pin.longitude ?? defaultAddr?.longitude);
+
+    if (isOutsideDeliveryArea(
+      latitude: finalLat,
+      longitude: finalLng,
+      branches: _loadedBranches,
+    )) {
+      _showMessage(
+        resolvedCheckout.isDelivery
+            ? 'This address is outside our delivery area. We deliver in Abbottabad and Mansehra. Please choose another address or switch to pickup.'
+            : 'Your location is outside our service area. Our branches are in Abbottabad and Mansehra.',
+        isError: true,
+      );
+      return null;
     }
 
     // The rider cannot read the customer's profile or address row, so the
@@ -827,11 +922,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       return null;
     }
 
+    // No tax: the branch setting was removed from checkout — the total is
+    // subtotal + delivery fee only. Tax stays 0 in the placed order.
     setState(() => _isPlacingOrder = true);
     final totals = OrderTotals(
       subtotal: cart.subtotal,
       orderType: resolvedCheckout.orderType,
       branchDeliveryFee: deliveryFee,
+      taxEnabled: false,
     );
     final deliveryAddress =
         resolvedCheckout.isDelivery ? resolvedCheckout.address : null;
@@ -1276,10 +1374,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ? const AsyncValue<double?>.data(null)
         : ref.watch(branchDeliveryFeeProvider(branchId));
 
+    // No tax row, no tax in the total: the summary is subtotal + delivery fee
+    // (+ discount). The placed order records tax as 0.
     final totals = OrderTotals(
       subtotal: cart.subtotal,
       orderType: checkout.orderType,
       branchDeliveryFee: feeAsync.valueOrNull ?? 0,
+      taxEnabled: false,
     );
 
     // The welcome offer depends on what the items come to and which branch is
@@ -1296,6 +1397,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       loyalty: ref.watch(discountLoyaltyBalanceProvider),
     );
 
+    // Service area check: the branch coordinates are the service area. Only
+    // a point the app can actually measure can be proved outside, so
+    // customers without coordinates are never blocked.
+    final loadedBranches =
+        branchesAsync.valueOrNull?.branches ?? const <Branch>[];
+    final pin = ref.watch(locationProvider);
+    final addresses = addressesAsync.valueOrNull ?? const <UserAddress>[];
+    final defaultAddr = defaultSavedAddress(addresses);
+
+    final customerLat = checkout.isDelivery
+        ? checkout.address?.latitude
+        : (pin.latitude ?? defaultAddr?.latitude);
+    final customerLng = checkout.isDelivery
+        ? checkout.address?.longitude
+        : (pin.longitude ?? defaultAddr?.longitude);
+
+    final isOutsideArea = isOutsideDeliveryArea(
+      latitude: customerLat,
+      longitude: customerLng,
+      branches: loadedBranches,
+    );
+
+    final deliveryOutsideArea = checkout.isDelivery && isOutsideArea;
+    final pickupOutsideArea = !checkout.isDelivery && isOutsideArea;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -1305,16 +1431,31 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           const SizedBox(height: 20),
           _buildOrderTypeSection(checkout),
           const SizedBox(height: 20),
-          if (checkout.isDelivery)
-            ..._buildDeliverySection(addressesAsync, branchesAsync, checkout)
-          else
+          if (checkout.isDelivery) ...[
+            ..._buildDeliverySection(addressesAsync, branchesAsync, checkout),
+            if (deliveryOutsideArea) ...[
+              const SizedBox(height: 12),
+              _outsideDeliveryAreaBanner(loadedBranches),
+            ],
+          ] else ...[
             ..._buildPickupSection(branchesAsync, checkout),
+            if (pickupOutsideArea) ...[
+              const SizedBox(height: 12),
+              _outsidePickupAreaBanner(loadedBranches),
+            ],
+          ],
           const SizedBox(height: 20),
           _buildDiscountSection(selection, discount),
           const SizedBox(height: 20),
           _buildSummarySection(totals, discount),
           const SizedBox(height: 30),
-          _buildConfirmButton(checkout, totals, discount),
+          _buildConfirmButton(
+            checkout,
+            totals,
+            discount,
+            deliveryOutsideArea: deliveryOutsideArea,
+            outsideArea: isOutsideArea,
+          ),
           const SizedBox(height: 20),
         ],
       ),
@@ -1754,6 +1895,156 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     );
   }
 
+  /// Friendly warning shown when a delivery address is outside all branches'
+  /// delivery coverage (Abbottabad and Mansehra).
+  Widget _outsideDeliveryAreaBanner(List<Branch> branches) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.warning, width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: AppColors.shadowSoft,
+            blurRadius: 14,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              MrIconWell(
+                icon: Icons.location_off_rounded,
+                size: 20,
+                color: AppColors.warning,
+                background: AppColors.goldTint,
+              ),
+              SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Outside Delivery Area',
+                      style: TextStyle(
+                        fontFamily: AppTheme.fontFamily,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'This address is outside our delivery area. We currently deliver in Abbottabad and Mansehra. Please choose another address or switch to pickup.',
+                      style: TextStyle(
+                        fontFamily: AppTheme.fontFamily,
+                        fontSize: 12.5,
+                        height: 1.35,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _setOrderType(OrderType.pickup),
+                  icon: const Icon(Icons.storefront_rounded, size: 16),
+                  label: const Text(
+                    'Switch to Pickup',
+                    style: TextStyle(
+                      fontFamily: AppTheme.fontFamily,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    side: const BorderSide(color: AppColors.primary),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Friendly warning shown when a customer's location is outside all branches'
+  /// service coverage for pickup (Abbottabad and Mansehra).
+  Widget _outsidePickupAreaBanner(List<Branch> branches) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.warning, width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: AppColors.shadowSoft,
+            blurRadius: 14,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          MrIconWell(
+            icon: Icons.storefront_rounded,
+            size: 20,
+            color: AppColors.warning,
+            background: AppColors.goldTint,
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Outside Pickup Area',
+                  style: TextStyle(
+                    fontFamily: AppTheme.fontFamily,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Your current location is outside our service area. Our pickup branches are located in Abbottabad and Mansehra.',
+                  style: TextStyle(
+                    fontFamily: AppTheme.fontFamily,
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _deliveryAddressCard(
       List<UserAddress> addresses, CheckoutState checkout) {
     final address = checkout.address ??
@@ -2122,11 +2413,6 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
               _summaryRow('Subtotal', 'Rs. ${totals.subtotal.toInt()}'),
               const SizedBox(height: 8),
               _summaryRow(
-                'Estimated Tax (8%)',
-                'Rs. ${totals.tax.toInt()}',
-              ),
-              const SizedBox(height: 8),
-              _summaryRow(
                 'Delivery Charge',
                 _deliveryChargeLabel(totals),
                 color: _selection.voucher?.isFreeDelivery == true
@@ -2205,15 +2491,20 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   Widget _buildConfirmButton(
     CheckoutState checkout,
     OrderTotals totals,
-    AppliedDiscountSummary? discount,
-  ) {
+    AppliedDiscountSummary? discount, {
+    bool deliveryOutsideArea = false,
+    bool outsideArea = false,
+  }) {
+    final isBlockedOutside = deliveryOutsideArea || outsideArea;
     // Button is enabled when:
     // - Delivery: an address is selected (branch auto-resolves from address)
-    // - Pickup: a branch is selected
+    //   and the address is within the delivery area
+    // - Pickup: a branch is selected and the location is within service area
     // - Not already submitting
     final hasAddress = checkout.address != null;
     final hasBranch = checkout.branch != null;
     final canPlace = !_isPlacingOrder &&
+        !isBlockedOutside &&
         (checkout.isDelivery ? hasAddress || hasBranch : hasBranch);
     final finalTotal =
         (totals.total - (discount?.saving ?? 0)).clamp(0.0, double.infinity);
@@ -2224,16 +2515,26 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       child: FilledButton(
         onPressed: canPlace
             ? () => _choosePaymentMethod()
-            : checkout.branch == null
-                ? () => _showMessage(checkout.isDelivery
-                    ? 'Select a delivery address first.'
-                    : 'Select a pickup branch first.')
-                : null,
+            : (isBlockedOutside || _isPlacingOrder)
+                ? null
+                : checkout.branch == null
+                    ? () => _showMessage(checkout.isDelivery
+                        ? 'Select a delivery address first.'
+                        : 'Select a pickup branch first.')
+                    : null,
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.primary,
-          foregroundColor: Colors.white,
-          elevation: 8,
-          shadowColor: AppColors.primary.withValues(alpha: 0.45),
+          backgroundColor: isBlockedOutside
+              ? AppColors.sand
+              : AppColors.primary,
+          foregroundColor: isBlockedOutside
+              ? AppColors.textLight
+              : Colors.white,
+          disabledBackgroundColor: AppColors.sand,
+          disabledForegroundColor: AppColors.textLight,
+          elevation: isBlockedOutside ? 0 : 8,
+          shadowColor: isBlockedOutside
+              ? Colors.transparent
+              : AppColors.primary.withValues(alpha: 0.45),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(999),
           ),
@@ -2244,44 +2545,70 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 height: 22,
                 child: CircularProgressIndicator(color: Colors.white),
               )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Text(
-                    'Continue with Payment',
-                    style: TextStyle(
-                      fontFamily: AppTheme.fontFamily,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.2,
-                    ),
+            : isBlockedOutside
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        checkout.isDelivery
+                            ? Icons.location_off_rounded
+                            : Icons.storefront_rounded,
+                        size: 18,
+                        color: AppColors.textLight,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        checkout.isDelivery
+                            ? 'Outside delivery area'
+                            : 'Outside pickup area',
+                        style: const TextStyle(
+                          fontFamily: AppTheme.fontFamily,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                          color: AppColors.textLight,
+                        ),
+                      ),
+                    ],
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Continue with Payment',
+                        style: TextStyle(
+                          fontFamily: AppTheme.fontFamily,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.arrow_forward_rounded,
+                          color: AppColors.primary,
+                          size: 15,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        'Rs. ${finalTotal.toInt()}',
+                        style: const TextStyle(
+                          fontFamily: AppTheme.fontFamily,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.arrow_forward_rounded,
-                      color: AppColors.primary,
-                      size: 15,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    'Rs. ${finalTotal.toInt()}',
-                    style: const TextStyle(
-                      fontFamily: AppTheme.fontFamily,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ],
-              ),
       ),
     );
   }

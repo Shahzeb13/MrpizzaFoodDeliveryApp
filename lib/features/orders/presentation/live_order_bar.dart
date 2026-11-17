@@ -263,8 +263,12 @@ class _LiveOrderBarState extends ConsumerState<LiveOrderBar>
     _scheduleDeliveredAutoHide(tracking);
     _recordTerminalStateOnce(tracking, visibility);
 
+    // The bottom inset keeps the bar clear of the Android gesture bar, both as
+    // a home-feed Column child and as a menu-screen overlay.
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 8 + bottomInset),
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 420),

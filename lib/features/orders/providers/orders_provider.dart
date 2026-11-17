@@ -40,6 +40,17 @@ final branchDeliveryFeeProvider =
   return ref.watch(ordersRepositoryProvider).fetchBranchDeliveryFee(branchId);
 });
 
+/// Whether one branch charges tax, and at what percentage.
+///
+/// Keyed by branch like the delivery fee, for the same reason. The read never
+/// throws — the repository answers with the historical default when the branch
+/// has no settings row or the columns are not there yet — so the checkout tax
+/// line survives a configuration gap instead of erroring the summary.
+final branchTaxSettingsProvider =
+    FutureProvider.family<BranchTaxSettings, String>((ref, branchId) {
+  return ref.watch(ordersRepositoryProvider).fetchBranchTaxSettings(branchId);
+});
+
 /// The restaurant branches, loaded once and used for branch selection.
 /// Wrapped in a [BranchCatalog] so the UI can tell real database rows apart
 /// from the bundled offline fallback.

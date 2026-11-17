@@ -7,6 +7,8 @@ const localStorageCartKey = 'mrpizza.cart.v1';
 const localStorageLocationKey = 'mrpizza.location.v1';
 const localStorageOrderTypeKey = 'mrpizza.checkout.orderType.v1';
 const localStorageManualBranchIdKey = 'mrpizza.checkout.manualBranchId.v1';
+const localStorageRiderDismissedRevokedKey =
+    'mrpizza.rider.dismissedRevoked.v1';
 
 /// App-local key/value storage over `SharedPreferences`.
 ///

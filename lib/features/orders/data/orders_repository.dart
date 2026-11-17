@@ -90,6 +90,26 @@ class OrdersRepository {
     return fee is num ? fee.toDouble() : null;
   }
 
+  /// Whether [branchId] charges tax and at what percentage.
+  ///
+  /// Read per branch like the delivery fee: the two branches can decide
+  /// differently. A missing settings row or a read failure (including the
+  /// columns not existing before the migration is applied) returns the
+  /// historical default — tax on at 8% — rather than failing checkout over a
+  /// configuration gap.
+  Future<BranchTaxSettings> fetchBranchTaxSettings(String branchId) async {
+    try {
+      final row = await client
+          .from('store_settings')
+          .select('tax_enabled, tax_rate')
+          .eq('branch_id', branchId)
+          .maybeSingle();
+      return BranchTaxSettings.fromRow(row);
+    } catch (_) {
+      return BranchTaxSettings.defaults;
+    }
+  }
+
   /// Inserts the order header plus one `order_items` row per cart line, and
   /// returns the new order's id.
   ///

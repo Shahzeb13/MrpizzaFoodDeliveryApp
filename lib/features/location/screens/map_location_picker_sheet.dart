@@ -10,6 +10,8 @@ import '../../../core/geo/geo.dart';
 import '../../../core/providers/location_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../orders/models/branch.dart';
+import '../../orders/providers/orders_provider.dart';
 import '../../profile/providers/address_selection_provider.dart';
 import '../data/delivery_area_options.dart';
 import '../data/location_repository.dart';
@@ -410,8 +412,10 @@ class _MapLocationPickerSheetState
   /// Ornaments and gesture rules, tolerating a platform that lacks one.
   ///
   /// Attribution and the Mapbox logo stay **on** — Mapbox's terms require the
-  /// map to carry them — and sit at the top of the map, which is always
-  /// visible here because the controls are below it, not on it.
+  /// map to carry them. They used to sit stacked in the same TOP_RIGHT corner,
+  /// where the attribution button covered the logo and the scale bar; spreading
+  /// them across three corners keeps every one readable. TOP_RIGHT is safe here
+  /// for attribution because the controls live below the map, not on it.
   Future<void> _applyMapSettings(MapboxMap mapboxMap) async {
     Future<void> guard(Future<void> Function() action) async {
       try {
@@ -433,13 +437,13 @@ class _MapLocationPickerSheetState
     await guard(() => mapboxMap.logo.updateSettings(
           LogoSettings(
             enabled: true,
-            position: OrnamentPosition.TOP_RIGHT,
+            position: OrnamentPosition.TOP_LEFT,
           ),
         ));
     await guard(() => mapboxMap.scaleBar.updateSettings(
           ScaleBarSettings(
             enabled: true,
-            position: OrnamentPosition.TOP_RIGHT,
+            position: OrnamentPosition.BOTTOM_LEFT,
             distanceUnits: DistanceUnits.METRIC,
           ),
         ));
@@ -457,13 +461,24 @@ class _MapLocationPickerSheetState
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final keyboard = media.viewInsets.bottom;
-    final sheetHeight = ((media.size.height - keyboard) * 0.92)
+    final isKeyboardOpen = keyboard > 0;
+
+    // Available screen height above the keyboard
+    final availableHeight = (media.size.height - keyboard - media.padding.top)
         .clamp(280.0, media.size.height)
         .toDouble();
 
-    return Padding(
-      padding: EdgeInsets.only(
-          top: (media.size.height - sheetHeight).clamp(0, media.size.height)),
+    // When the keyboard is closed, the sheet takes 92% of the screen.
+    // When the keyboard is open, the sheet takes the full available height above
+    // the keyboard so the input field and confirm button stay fully visible.
+    final sheetHeight = isKeyboardOpen
+        ? availableHeight
+        : (media.size.height * 0.92).clamp(280.0, media.size.height).toDouble();
+
+    return AnimatedPadding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
       child: Container(
         height: sheetHeight,
         decoration: const BoxDecoration(
@@ -474,8 +489,24 @@ class _MapLocationPickerSheetState
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(child: _buildMap()),
-            _buildBottomBar(keyboard),
+            if (!isKeyboardOpen) ...[
+              Expanded(child: _buildMap()),
+              _buildBottomBar(keyboardOpen: false),
+            ] else ...[
+              if (sheetHeight >= 460)
+                SizedBox(
+                  height: (sheetHeight - 340).clamp(60.0, 130.0),
+                  child: _buildMap(),
+                )
+              else
+                Offstage(
+                  offstage: true,
+                  child: SizedBox(height: 1, child: _buildMap()),
+                ),
+              Expanded(
+                child: _buildBottomBar(keyboardOpen: true),
+              ),
+            ],
           ],
         ),
       ),
@@ -663,9 +694,14 @@ class _MapLocationPickerSheetState
     );
   }
 
-  Widget _buildBottomBar(double keyboard) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + keyboard * 0),
+  Widget _buildBottomBar({required bool keyboardOpen}) {
+    final media = MediaQuery.of(context);
+    final bottomInset = keyboardOpen ? 16.0 : (12.0 + media.padding.bottom);
+
+    // Scrollable so a very short sheet (tiny phone, keyboard up) can still
+    // reach every control.
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -701,6 +737,8 @@ class _MapLocationPickerSheetState
             minLines: 1,
             maxLines: 3,
             textInputAction: TextInputAction.done,
+            scrollPadding: const EdgeInsets.only(bottom: 80),
+            onSubmitted: (_) => FocusScope.of(context).unfocus(),
             // One flag, not a diff: once the customer has typed, the automatic
             // street lookup never touches this field again.
             onChanged: (_) {
@@ -777,14 +815,22 @@ class _MapLocationPickerSheetState
                 padding: const EdgeInsets.symmetric(vertical: 10),
               ),
             ),
-        ],
-      ),
+          ],
+        ),
     );
   }
 
   /// The pick, stated plainly: coordinates and whatever text was added.
   Widget _buildSummary(CapturedCoordinates? point) {
     final address = _addressText;
+    final branches =
+        ref.watch(branchesFutureProvider).valueOrNull?.branches ?? const [];
+    final isOutside = point != null &&
+        isOutsideDeliveryArea(
+          latitude: point.latitude,
+          longitude: point.longitude,
+          branches: branches,
+        );
 
     return Container(
       width: double.infinity,
@@ -842,6 +888,40 @@ class _MapLocationPickerSheetState
                 fontSize: 12,
                 height: 1.3,
                 color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+          if (isOutside) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.goldTint,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppColors.warning.withValues(alpha: 0.4),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 15,
+                    color: AppColors.warning,
+                  ),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Outside delivery area (Abbottabad & Mansehra)',
+                      style: TextStyle(
+                        fontFamily: AppTheme.fontFamily,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.warning,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

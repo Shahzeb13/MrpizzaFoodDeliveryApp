@@ -56,13 +56,22 @@ RiderActionButton? secondaryActionFor(RiderDelivery delivery) {
 List<RiderDelivery> pendingOffersFor(List<RiderDelivery> deliveries) =>
     deliveries.where((d) => d.isOffer).toList();
 
-/// The job this rider is doing, if any.
+/// Jobs the shop took back — a cancel or an unassign.
 ///
-/// Returns a single job because the database enforces at most one active
-/// assignment per rider: `rider_assignments_one_active_per_rider` in migration
-/// `20260928093000_rider_one_active_assignment.sql` is a partial unique index
-/// that refuses a second `accepted` or `picked_up` row for the same rider. The
-/// first match is therefore always the only match.
+/// The rider declined nothing here, so these need their own notice on the
+/// dashboard instead of quietly joining the history pile.
+List<RiderDelivery> revokedDeliveriesFor(List<RiderDelivery> deliveries) =>
+    deliveries.where((d) => d.isRevokedByAdmin).toList();
+
+/// Jobs this rider is currently doing — accepted or picked up.
+///
+/// More than one at a time is legitimate: the old one-active-job-per-rider
+/// unique index is gone, and the dashboard lists every active job so nothing
+/// hides. There is no cap.
+List<RiderDelivery> activeDeliveriesFor(List<RiderDelivery> deliveries) =>
+    deliveries.where((d) => d.isActive).toList();
+
+/// The job this rider is doing, if any — the first active one.
 RiderDelivery? activeDeliveryFor(List<RiderDelivery> deliveries) {
   for (final delivery in deliveries) {
     if (delivery.isActive) return delivery;
