@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/providers/location_provider.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../location/screens/map_location_picker_sheet.dart';
 import '../../../core/theme/neumorphic.dart';
 import '../../../core/theme/widgets.dart';
 import '../data/address_book.dart';
@@ -75,6 +76,21 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
     setSheetState(() => _settingsMustBeOpened = false);
   }
 
+  Future<void> _pickLocationOnMap(StateSetter setSheetState) async {
+    final picked = await showMapLocationPicker(context);
+    if (!mounted || picked != true) return;
+
+    final location = ref.read(locationProvider);
+    setSheetState(() {
+      _capturedLatitude = location.latitude;
+      _capturedLongitude = location.longitude;
+      _locationError = null;
+      _settingsMustBeOpened = false;
+      final named = location.address.trim();
+      if (named.isNotEmpty) _addressController.text = named;
+    });
+  }
+
   void _showAddAddressDialog() {
     _labelController.clear();
     _addressController.clear();
@@ -82,6 +98,7 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
     _capturedLongitude = null;
     _locationError = null;
     _settingsMustBeOpened = false;
+    _saving = false;
 
     showModalBottomSheet(
       context: context,
@@ -241,7 +258,8 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
                               size: 19,
                             ),
                             const SizedBox(width: 12),
-                            Expanded(                              child: TextFormField(
+                            Expanded(
+                              child: TextFormField(
                                 controller: _labelController,
                                 textCapitalization: TextCapitalization.words,
                                 style: const TextStyle(
@@ -345,6 +363,7 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
 
                       // Use my current location Button
                       _buildUseLocationButton(setSheetState),
+                      _buildPickOnMapButton(setSheetState),
                       if (_locationError != null)
                         _buildLocationError(setSheetState),
                       const SizedBox(height: 22),
@@ -458,6 +477,57 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
     );
   }
 
+  Widget _buildPickOnMapButton(StateSetter setSheetState) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: GestureDetector(
+        onTap: () => _pickLocationOnMap(setSheetState),
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          width: double.infinity,
+          height: 52,
+          decoration: BoxDecoration(
+            color: const Color(0xFFF0F3F8),
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: const [
+              BoxShadow(
+                color: Colors.white,
+                offset: Offset(-3, -3),
+                blurRadius: 8,
+              ),
+              BoxShadow(
+                color: Color(0x28A6B4C9),
+                offset: Offset(3, 3),
+                blurRadius: 8,
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.map_outlined,
+                color: Color(0xFFE51926),
+                size: 18,
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Pick on map',
+                style: TextStyle(
+                  fontFamily: 'PlusJakartaSans',
+                  color: Color(0xFFE51926),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildLocationError(StateSetter setSheetState) {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -511,6 +581,7 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
           );
       ref.invalidate(addressesFutureProvider);
       if (!mounted) return;
+      setSheetState(() => _saving = false);
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -519,6 +590,7 @@ class _AddressesScreenState extends ConsumerState<AddressesScreen> {
       );
     } catch (e) {
       if (mounted) {
+        setSheetState(() => _saving = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Failed to add address. Please try again.'),

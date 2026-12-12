@@ -34,6 +34,8 @@
 		<string>tel</string>
 		<string>mailto</string>
 		<string>whatsapp</string>
+		<string>http</string>
+		<string>https</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>MrPizza uses your location only when you tap "Locate Me" on the delivery map (or "Use Current Location" on the address form), so we can centre the map on you and fill in your delivery address. You can always move the map by hand or type your address instead, and the app works the same without this permission.</string>

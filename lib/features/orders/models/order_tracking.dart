@@ -171,12 +171,18 @@ class TrackedOrderItem {
   final int quantity;
   final double priceAtOrder;
 
+  /// The customer's options, frozen on the order item at checkout. Empty for
+  /// older orders, which keep rendering their size/crust in the name if the
+  /// database supplied one.
+  final List<String> optionLabels;
+
   const TrackedOrderItem({
     required this.menuItemId,
     required this.name,
     required this.imageUrl,
     required this.quantity,
     required this.priceAtOrder,
+    this.optionLabels = const [],
   });
 
   double get lineTotal => quantity * priceAtOrder;
@@ -189,7 +195,31 @@ class TrackedOrderItem {
       imageUrl: row['image_url']?.toString().trim(),
       quantity: _asInt(row['quantity']),
       priceAtOrder: _asDouble(row['price_at_order']),
+      optionLabels: extractOptionLabels(row['selected_options']),
     );
+  }
+
+  TrackedOrderItem withOptionLabels(List<String> labels) => TrackedOrderItem(
+        menuItemId: menuItemId,
+        name: name,
+        imageUrl: imageUrl,
+        quantity: quantity,
+        priceAtOrder: priceAtOrder,
+        optionLabels: labels,
+      );
+
+  static List<String> extractOptionLabels(Object? raw) {
+    if (raw is! List) return const [];
+    final labels = <String>[];
+    for (final entry in raw) {
+      if (entry is! Map<String, dynamic>) continue;
+      final group = entry['group_name']?.toString() ?? '';
+      final choice = entry['choice_name']?.toString() ?? '';
+      if (choice.isNotEmpty) {
+        labels.add(group.isEmpty ? choice : '$group: $choice');
+      }
+    }
+    return labels;
   }
 }
 
@@ -375,6 +405,31 @@ class OrderTracking {
       timeline: _asList(payload['timeline'])
           .map(TrackedStatusChange.fromMap)
           .toList(growable: false),
+    );
+  }
+
+  /// Rebuilds the item lines after the repository joins the option snapshot
+  /// from `order_items`; the tracking RPC itself does not expose that column.
+  OrderTracking withOptionLabels(Map<String, List<String>> labelsByItemId) {
+    return OrderTracking(
+      orderId: orderId,
+      billNumber: billNumber,
+      status: status,
+      orderType: orderType,
+      subtotal: subtotal,
+      tax: tax,
+      deliveryCharges: deliveryCharges,
+      discountAmount: discountAmount,
+      total: total,
+      createdAt: createdAt,
+      deliveryAddress: deliveryAddress,
+      branchName: branchName,
+      items: [
+        for (final item in items)
+          item.withOptionLabels(labelsByItemId[item.menuItemId] ?? const []),
+      ],
+      rider: rider,
+      timeline: timeline,
     );
   }
 }

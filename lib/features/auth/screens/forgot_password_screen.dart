@@ -9,6 +9,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/widgets.dart';
 import '../../../widgets/shared_components.dart';
+import '../../notifications/services/notification_service.dart';
 
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -134,6 +135,7 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     setState(() { _isLoading = true; _errorMessage = null; });
     try {
       await supabase.auth.updateUser(UserAttributes(password: password));
+      await NotificationService.instance.unregisterCurrentDevice();
       await supabase.auth.signOut();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password updated successfully')));

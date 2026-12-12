@@ -117,7 +117,6 @@ class _AnimatedOrderStatusHeaderState extends State<AnimatedOrderStatusHeader>
   Widget build(BuildContext context) {
     final tracking = widget.tracking;
     final stage = tracking.stage;
-    final placedAt = tracking.createdAt;
 
     final curve = CurvedAnimation(
       parent: _pulse,
@@ -188,20 +187,6 @@ class _AnimatedOrderStatusHeaderState extends State<AnimatedOrderStatusHeader>
                 ),
               ],
             ),
-            const SizedBox(height: 6),
-            if (placedAt != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(
-                  '${formatClockTime(placedAt)} · ${formatDayLabel(placedAt)}',
-                  style: const TextStyle(
-                    color: Color(0xFF9EACB9),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'PlusJakartaSans',
-                  ),
-                ),
-              ),
             const SizedBox(height: 12),
             Text(
               stageHeadline(stage, tracking),

@@ -6,6 +6,15 @@ import '../models/menu_item.dart';
 import 'menu_catalog.dart';
 
 class MenuRepository {
+  /// One nested read for items, categories and option groups/choices. N+1
+  /// requests here would make the menu slow on the phones this app targets.
+  static const itemSelect =
+      '*, categories(id, name, sort_order), '
+      'option_groups(id, menu_item_id, name, is_required, selection_type, '
+      'min_select, max_select, sort_order, '
+      'option_choices(id, group_id, name, price_delta, is_default, '
+      'is_available, sort_order))';
+
   /// Loads the menu from Supabase: the real `categories` rows plus every
   /// `menu_items` row, joined through `menu_items.category_id`.
   ///
@@ -18,7 +27,7 @@ class MenuRepository {
     // (menu_items_category_id_fkey), so one round trip is enough.
     final itemRows = await supabase
         .from('menu_items')
-        .select('*, categories(id, name, sort_order)');
+        .select(itemSelect);
     final items = (itemRows as List).whereType<Map<String, dynamic>>();
 
     final categoryRows = await supabase
@@ -47,7 +56,7 @@ class MenuRepository {
 
     final rows = await supabase
         .from('menu_items')
-        .select('*, categories(id, name, sort_order)')
+        .select(itemSelect)
         .inFilter('id', wanted.toList());
 
     final live = <String, MenuItem>{};

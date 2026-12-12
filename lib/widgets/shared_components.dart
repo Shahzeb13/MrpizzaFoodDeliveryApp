@@ -10,6 +10,7 @@ import '../features/location/screens/map_location_picker_sheet.dart';
 import '../features/menu/data/menu_repository.dart';
 import '../features/menu/models/menu_category.dart';
 import '../features/menu/models/menu_item.dart';
+import '../features/menu/models/option_group.dart';
 import '../features/menu/providers/menu_provider.dart';
 import '../features/profile/models/profile.dart';
 import '../features/profile/providers/address_selection_provider.dart';
@@ -422,6 +423,10 @@ class PizzaCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     void addToCart() {
+      if (item.optionGroups.isNotEmpty) {
+        onTap();
+        return;
+      }
       ref.read(cartProvider.notifier).addItem(
             item: item,
             size: PizzaSize.medium,
@@ -459,7 +464,7 @@ class PizzaCard extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(20, 18, 14, 18),
             child: Row(
               children: [
-                // Left Column: Category Eyebrow, Title, Favorite Heart Button
+                        // Left Column: Category Eyebrow, Title, Favorite Heart Button
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -494,9 +499,19 @@ class PizzaCard extends ConsumerWidget {
                               letterSpacing: -0.4,
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Rs. ${item.basePrice.toInt()}',
+                            style: const TextStyle(
+                              fontFamily: 'PlusJakartaSans',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF141923),
+                            ),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 18),
                       // Soft Circular Heart Wishlist Button
                       Container(
                         width: 38,
@@ -855,6 +870,16 @@ class GridItemCard extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
                   ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Rs. ${item.basePrice.toInt()}',
+                    style: const TextStyle(
+                      fontFamily: 'PlusJakartaSans',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1056,26 +1081,71 @@ class CustomizationBottomSheet extends ConsumerStatefulWidget {
 
 class _CustomizationBottomSheetState
     extends ConsumerState<CustomizationBottomSheet> {
-  PizzaSize _selectedSize = PizzaSize.medium;
-  PizzaCrust _selectedCrust = PizzaCrust.thin;
-  final Set<ToppingOption> _selectedToppings = {};
+  final List<SelectedOption> _selectedOptions = [];
   int _quantity = 1;
 
+  @override
+  void initState() {
+    super.initState();
+    for (final group in widget.item.optionGroups) {
+      final choice = group.defaultChoice;
+      if (choice != null) {
+        _selectedOptions.add(SelectedOption.fromChoice(group, choice));
+      }
+    }
+  }
+
   double get _unitPrice {
-    double price = widget.item.basePrice * _selectedSize.priceMultiplier +
-        _selectedCrust.extraPrice;
-    return _selectedToppings.fold(price, (sum, t) => sum + t.price);
+    if (_selectedOptions.isNotEmpty) {
+      return widget.item.basePrice +
+          _selectedOptions.fold(0.0, (sum, option) => sum + option.priceDelta);
+    }
+    return widget.item.basePrice;
   }
 
   double get _totalPrice => _unitPrice * _quantity;
 
+  String? get _missingRequirement {
+    for (final group in widget.item.optionGroups) {
+      final picked = _selectedOptions
+          .where((option) => option.groupId == group.id)
+          .map((option) => option.choiceId)
+          .toSet();
+      final message = group.missingSelectionMessage(picked);
+      if (message != null) return message;
+    }
+    return null;
+  }
+
+  void _toggleChoice(OptionGroup group, OptionChoice choice) {
+    setState(() {
+      final index = _selectedOptions.indexWhere(
+        (option) => option.groupId == group.id && option.choiceId == choice.id,
+      );
+      if (index >= 0) {
+        _selectedOptions.removeAt(index);
+        return;
+      }
+      if (group.isSingle) {
+        _selectedOptions.removeWhere((option) => option.groupId == group.id);
+      } else if (group.maxSelect != null &&
+          _selectedOptions.where((o) => o.groupId == group.id).length >=
+              group.maxSelect!) {
+        return;
+      }
+      _selectedOptions.add(SelectedOption.fromChoice(group, choice));
+      _selectedOptions.sort((a, b) => a.groupId.compareTo(b.groupId));
+    });
+  }
+
   void _addToCart() {
     ref.read(cartProvider.notifier).addItem(
           item: widget.item,
-          size: _selectedSize,
-          crust: _selectedCrust,
-          toppings: _selectedToppings.toList(),
+          size: PizzaSize.medium,
+          crust: PizzaCrust.thin,
+          toppings: const [],
           quantity: _quantity,
+          selectedOptions: List.unmodifiable(_selectedOptions),
         );
     showTopCartToast(context, '${widget.item.title} added to cart.');
   }
@@ -1147,6 +1217,80 @@ class _CustomizationBottomSheetState
               color: AppColors.textPrimary,
               fontWeight: FontWeight.w700,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryTextRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontFamily: AppTheme.fontFamily,
+              fontSize: 12.5,
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontFamily: AppTheme.fontFamily,
+              fontSize: 12.5,
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOptionGroup(OptionGroup group) {
+    final selectedIds = _selectedOptions
+        .where((option) => option.groupId == group.id)
+        .map((option) => option.choiceId)
+        .toSet();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: _sectionLabel(group.name)),
+              Text(
+                group.hint,
+                style: const TextStyle(
+                  fontFamily: AppTheme.fontFamily,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textLight,
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: group.availableChoices.map((choice) {
+              final selected = selectedIds.contains(choice.id);
+              final label = choice.priceDelta > 0
+                  ? '${selected ? '✓ ' : ''}${choice.name}  +Rs. ${choice.priceDelta.toInt()}'
+                  : '${selected ? '✓ ' : ''}${choice.name}';
+              return _pillChoice(
+                selected: selected,
+                label: label,
+                onTap: () => _toggleChoice(group, choice),
+              );
+            }).toList(),
           ),
         ],
       ),
@@ -1254,102 +1398,7 @@ class _CustomizationBottomSheetState
                         ],
                       ),
                       const SizedBox(height: 22),
-                      _sectionLabel('Size'),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: PizzaSize.values
-                            .map((size) => _pillChoice(
-                                  selected: _selectedSize == size,
-                                  label: size.name,
-                                  onTap: () =>
-                                      setState(() => _selectedSize = size),
-                                ))
-                            .toList(),
-                      ),
-                      const SizedBox(height: 20),
-                      _sectionLabel('Crust'),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: PizzaCrust.values
-                            .map((crust) => _pillChoice(
-                                  selected: _selectedCrust == crust,
-                                  label: crust.name,
-                                  onTap: () =>
-                                      setState(() => _selectedCrust = crust),
-                                ))
-                            .toList(),
-                      ),
-                      if (widget.item.availableToppings.isNotEmpty) ...[
-                        const SizedBox(height: 20),
-                        _sectionLabel('Add-ons'),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children:
-                              widget.item.availableToppings.map((topping) {
-                            final selected =
-                                _selectedToppings.contains(topping);
-                            return GestureDetector(
-                              onTap: () {
-                                setState(() {
-                                  if (selected) {
-                                    _selectedToppings.remove(topping);
-                                  } else {
-                                    _selectedToppings.add(topping);
-                                  }
-                                });
-                              },
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOut,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? AppColors.primaryTint
-                                      : AppColors.sand,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      topping.icon,
-                                      style: const TextStyle(fontSize: 13),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      topping.name,
-                                      style: TextStyle(
-                                        fontFamily: AppTheme.fontFamily,
-                                        fontSize: 12,
-                                        fontWeight: selected
-                                            ? FontWeight.w700
-                                            : FontWeight.w600,
-                                        color: selected
-                                            ? AppColors.primary
-                                            : AppColors.textSecondary,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      '+${topping.price.toInt()}',
-                                      style: const TextStyle(
-                                        fontFamily: AppTheme.fontFamily,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppColors.textLight,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
+                      ...widget.item.optionGroups.map(_buildOptionGroup),
                       const SizedBox(height: 22),
                       const MrFadeDivider(),
                       const SizedBox(height: 18),
@@ -1399,8 +1448,21 @@ class _CustomizationBottomSheetState
                       const MrFadeDivider(),
                       const SizedBox(height: 16),
                       _summaryRow('Item total', _unitPrice),
-                      _summaryRow('Quantity', _quantity.toDouble()),
+                      _summaryTextRow('Quantity', 'x$_quantity'),
                       _summaryRow('Total', _totalPrice),
+                      if (_missingRequirement != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Text(
+                            _missingRequirement!,
+                            style: const TextStyle(
+                              fontFamily: AppTheme.fontFamily,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.warning,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1416,10 +1478,12 @@ class _CustomizationBottomSheetState
                   width: double.infinity,
                   height: 54,
                   child: FilledButton(
-                    onPressed: () {
-                      _addToCart();
-                      Navigator.pop(context);
-                    },
+                    onPressed: _missingRequirement == null
+                        ? () {
+                            _addToCart();
+                            Navigator.pop(context);
+                          }
+                        : null,
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,

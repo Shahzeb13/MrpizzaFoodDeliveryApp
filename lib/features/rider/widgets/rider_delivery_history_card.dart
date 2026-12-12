@@ -234,7 +234,9 @@ class _RiderDeliveryHistoryDetails extends StatelessWidget {
             ? 'Cash on delivery · collected'
             : 'Cash on delivery · not collected';
       case 'online':
-        return 'Paid online';
+        return delivery.paymentStatus == 'paid'
+            ? 'Paid online'
+            : 'Online payment pending';
       default:
         return null;
     }

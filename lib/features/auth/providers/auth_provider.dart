@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../data/auth_repository.dart';
+import '../../notifications/services/notification_service.dart';
 
 class AuthStateModel {
   final bool isAuthenticated;
@@ -159,8 +160,19 @@ class AuthNotifier extends StateNotifier<AuthStateModel> {
     }
   }
 
-  void logout() {
-    _repo.signOut();
+  Future<void> logout() async {
+    // Remove this device's push token while the session is still valid.
+    // Doing it after signOut is too late: the auth stream fires `signedOut`
+    // only once the session is gone, so the delete would be rejected by RLS
+    // and this phone would keep receiving the account's notifications.
+    try {
+      await NotificationService.instance
+          .unregisterCurrentDevice()
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // Never let a slow network block logout.
+    }
+    await _repo.signOut();
   }
 }
 

@@ -1,4 +1,5 @@
 import 'menu_category.dart';
+import 'option_group.dart';
 
 enum PizzaSize {
   small('Small 8"', 1.0, 'Serves 1'),
@@ -70,6 +71,10 @@ class MenuItem {
   final bool isBestseller;
   final List<ToppingOption> availableToppings;
 
+  /// Customer-configurable options fetched as a nested join. Empty means the
+  /// item sheet shows no option sections at all.
+  final List<OptionGroup> optionGroups;
+
   const MenuItem({
     required this.id,
     required this.title,
@@ -87,6 +92,7 @@ class MenuItem {
     this.isSpicy = false,
     this.isBestseller = false,
     this.availableToppings = const [],
+    this.optionGroups = const [],
   });
 
   /// Builds a MenuItem from a Supabase `menu_items` row. Column spellings are
@@ -128,6 +134,7 @@ class MenuItem {
       isSpicy: map['is_spicy'] == true,
       isBestseller:
           map['is_bestseller'] == true || map['is_best_seller'] == true,
+      optionGroups: parseOptionGroups(map['option_groups'] ?? map['groups']),
     );
   }
 
@@ -194,6 +201,10 @@ class CartItem {
   final PizzaSize size;
   final PizzaCrust crust;
   final List<ToppingOption> selectedToppings;
+
+  /// New-style option snapshot. Empty means a legacy line (or an item with no
+  /// groups), priced by the old size/crust/topping rule.
+  final List<SelectedOption> selectedOptions;
   final int quantity;
   final String? specialInstructions;
 
@@ -203,6 +214,7 @@ class CartItem {
     required this.size,
     required this.crust,
     required this.selectedToppings,
+    this.selectedOptions = const [],
     this.quantity = 1,
     this.specialInstructions,
   });
@@ -215,8 +227,13 @@ class CartItem {
     String menuItemId,
     PizzaSize size,
     PizzaCrust crust,
-    List<ToppingOption> toppings,
-  ) {
+    List<ToppingOption> toppings, [
+    List<SelectedOption> selectedOptions = const [],
+  ]) {
+    if (selectedOptions.isNotEmpty) {
+      return '${menuItemId}_opts_'
+          '${selectedOptions.map((option) => option.identity).join('_')}';
+    }
     return '${menuItemId}_${size.name}_${crust.name}_${toppings.map((t) => t.name).join('_')}';
   }
 
@@ -245,6 +262,9 @@ class CartItem {
               'price': topping.price,
               'icon': topping.icon,
             },
+        ],
+        'selectedOptions': [
+          for (final option in selectedOptions) option.toMap(),
         ],
         'quantity': quantity,
         'instructions': specialInstructions,
@@ -276,6 +296,8 @@ class CartItem {
       ];
       if (toppings.any((t) => t.name.isEmpty)) return null;
 
+      final selectedOptions = parseSelectedOptions(map['selectedOptions']);
+
       final quantity = map['quantity'] is int ? map['quantity'] as int : null;
       if (quantity == null || quantity < 1) return null;
 
@@ -301,11 +323,12 @@ class CartItem {
       );
 
       return CartItem(
-        id: lineIdentity(item.id, size, crust, toppings),
+        id: lineIdentity(item.id, size, crust, toppings, selectedOptions),
         item: item,
         size: size,
         crust: crust,
         selectedToppings: toppings,
+        selectedOptions: selectedOptions,
         quantity: quantity,
         specialInstructions: map['instructions']?.toString(),
       );
@@ -315,6 +338,10 @@ class CartItem {
   }
 
   double get unitPrice {
+    if (selectedOptions.isNotEmpty) {
+      return item.basePrice +
+          selectedOptions.fold(0.0, (sum, option) => sum + option.priceDelta);
+    }
     double price = item.basePrice * size.priceMultiplier + crust.extraPrice;
     for (final topping in selectedToppings) {
       price += topping.price;
@@ -328,11 +355,18 @@ class CartItem {
   /// data, which is how a repriced menu now shows through the cart.
   CartItem withMenuItem(MenuItem freshItem) {
     return CartItem(
-      id: lineIdentity(freshItem.id, size, crust, selectedToppings),
+      id: lineIdentity(
+        freshItem.id,
+        size,
+        crust,
+        selectedToppings,
+        selectedOptions,
+      ),
       item: freshItem,
       size: size,
       crust: crust,
       selectedToppings: selectedToppings,
+      selectedOptions: selectedOptions,
       quantity: quantity,
       specialInstructions: specialInstructions,
     );
@@ -348,6 +382,7 @@ class CartItem {
       size: size,
       crust: crust,
       selectedToppings: selectedToppings,
+      selectedOptions: selectedOptions,
       quantity: quantity ?? this.quantity,
       specialInstructions: specialInstructions ?? this.specialInstructions,
     );

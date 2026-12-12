@@ -1,6 +1,8 @@
 ﻿/// Order models for the customer checkout flow.
 library;
 
+import '../../menu/models/option_group.dart';
+
 /// How an order is fulfilled.
 enum OrderType {
   delivery('Delivery'),
@@ -56,11 +58,13 @@ class OrderItem {
   final String menuItemId;
   final int quantity;
   final double unitPrice;
+  final List<SelectedOption> selectedOptions;
 
   const OrderItem({
     required this.menuItemId,
     required this.quantity,
     required this.unitPrice,
+    this.selectedOptions = const [],
   });
 
   Map<String, dynamic> toInsertMap(String orderId) {
@@ -69,8 +73,25 @@ class OrderItem {
       'menu_item_id': menuItemId,
       'quantity': quantity,
       'price_at_order': unitPrice,
+      'selected_options': [
+        for (final option in selectedOptions) option.toMap(),
+      ],
     };
   }
+
+  /// Payload for the create-order Edge Function.
+  ///
+  /// The declared price is used ONLY for old lines with no option snapshot,
+  /// where size/crust/toppings are still app-only and the old database floor
+  /// trigger is the guard. New option lines are always repriced by the server.
+  Map<String, dynamic> toEdgePayload() => {
+        'menu_item_id': menuItemId,
+        'quantity': quantity,
+        'declared_unit_price': unitPrice,
+        'selected_options': [
+          for (final option in selectedOptions) option.toMap(),
+        ],
+      };
 }
 
 /// Row to insert into `orders` on checkout confirmation.
@@ -144,4 +165,12 @@ class Order {
       'delivery_longitude': deliveryLongitude,
     };
   }
+
+  /// The whole request sent to the create-order Edge Function. The item prices
+  /// are omitted on purpose — only option choices are sent, so the server
+  /// decides what the customer pays.
+  Map<String, dynamic> toEdgePayload() => {
+        'order': toInsertMap(),
+        'items': [for (final item in items) item.toEdgePayload()],
+      };
 }

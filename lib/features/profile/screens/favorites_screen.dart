@@ -259,6 +259,16 @@ class _FavoriteRow extends ConsumerWidget {
                 const SizedBox(height: 8),
                 GestureDetector(
                   onTap: () {
+                    if (item.optionGroups.isNotEmpty) {
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (context) =>
+                            CustomizationBottomSheet(item: item),
+                      );
+                      return;
+                    }
                     ref.read(cartProvider.notifier).addItem(
                           item: item,
                           size: PizzaSize.medium,

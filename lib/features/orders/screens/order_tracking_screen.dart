@@ -213,10 +213,6 @@ class _OrderTrackingBodyState extends ConsumerState<_OrderTrackingBody> {
           ],
           const SizedBox(height: 24),
           _buildPipelineSection(context, tracking),
-          if (tracking.timeline.isNotEmpty) ...[
-            const SizedBox(height: 24),
-            _buildHistorySection(context),
-          ],
           const SizedBox(height: 16),
           _buildSupportAction(context, tracking),
         ],
@@ -550,7 +546,7 @@ class _OrderTrackingBodyState extends ConsumerState<_OrderTrackingBody> {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Quantity ${item.quantity}',
+                    'x${item.quantity}',
                     style: const TextStyle(
                       fontFamily: AppTheme.fontFamily,
                       fontSize: 12,
@@ -558,6 +554,19 @@ class _OrderTrackingBodyState extends ConsumerState<_OrderTrackingBody> {
                       color: NeuColors.textSecondary,
                     ),
                   ),
+                  if (item.optionLabels.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        item.optionLabels.join(' • '),
+                        style: const TextStyle(
+                          fontFamily: AppTheme.fontFamily,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: NeuColors.primary,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -900,51 +909,6 @@ class _OrderTrackingBodyState extends ConsumerState<_OrderTrackingBody> {
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: NeuColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// The status changes the branch and the rider actually recorded, with the
-  /// times they recorded them.
-  Widget _buildHistorySection(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const MrSectionTitle(eyebrow: 'Record', title: 'Status History'),
-        const SizedBox(height: 14),
-        ...tracking.timeline.reversed.map(
-          (change) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                const Icon(Icons.check_circle_rounded,
-                    size: 16, color: AppColors.success),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    statusLabel(change.status),
-                    style: const TextStyle(
-                      fontFamily: AppTheme.fontFamily,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-                Text(
-                  change.changedAt == null
-                      ? ''
-                      : '${formatClockTime(change.changedAt!)}  ${formatDayLabel(change.changedAt!)}',
-                  style: const TextStyle(
-                    fontFamily: AppTheme.fontFamily,
-                    fontSize: 11,
-                    color: AppColors.textLight,
                   ),
                 ),
               ],

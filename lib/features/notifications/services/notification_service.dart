@@ -89,9 +89,9 @@ class NotificationService {
       }
     } catch (_) {}
 
-    try {
-      await _messaging.subscribeToTopic('all_users');
-    } catch (_) {}
+    // `all_users` is subscribed per signed-in account (see
+    // _registerTokenForCurrentUser) and unsubscribed on logout, so a
+    // logged-out device does not keep receiving broadcast notifications.
 
     final sessionUser = supabase.auth.currentUser;
     if (sessionUser != null) {
@@ -231,15 +231,26 @@ class NotificationService {
                   ? 'ios'
                   : 'other';
 
-      await supabase.from('user_fcm_tokens').upsert(
-        {
-          'user_id': userId,
-          'token': token,
-          'platform': platform,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        onConflict: 'user_id,token',
-      );
+      // Claim this device token for the signed-in account. The RPC removes it
+      // from any account that previously used this device, so switching
+      // accounts on one phone cannot leave the old account receiving pushes.
+      try {
+        await supabase.rpc('register_fcm_token', params: {
+          'p_token': token,
+          'p_platform': platform,
+        });
+      } catch (_) {
+        // Older database without the RPC: fall back to the plain upsert.
+        await supabase.from('user_fcm_tokens').upsert(
+          {
+            'user_id': userId,
+            'token': token,
+            'platform': platform,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          onConflict: 'user_id,token',
+        );
+      }
 
       // Also update profiles for backward compatibility if column exists
       try {
@@ -250,6 +261,10 @@ class NotificationService {
         // Ignore if column doesn't exist yet
       }
 
+      try {
+        await _messaging.subscribeToTopic('all_users');
+      } catch (_) {}
+
       _lastToken = token;
     } catch (e) {
       if (kDebugMode) {
@@ -258,6 +273,65 @@ class NotificationService {
     }
   }
 
+  /// Removes this device's push registration for the signed-in user.
+  ///
+  /// MUST be awaited BEFORE `supabase.auth.signOut()`. The auth stream's
+  /// `signedOut` event arrives after the session has been cleared, so a delete
+  /// made from there runs as `anon`; the RLS policy then silently refuses it and
+  /// the logged-out phone keeps receiving the account's notifications.
+  Future<void> unregisterCurrentDevice() async {
+    final userId = _currentUserId ?? supabase.auth.currentUser?.id;
+
+    String? token = _lastToken;
+    if (token == null || token.isEmpty) {
+      try {
+        token = await _messaging.getToken();
+      } catch (_) {
+        token = null;
+      }
+    }
+
+    if (userId != null && token != null && token.isNotEmpty) {
+      try {
+        await supabase.rpc('unregister_fcm_token', params: {
+          'p_token': token,
+        });
+      } catch (_) {
+        // Older database without the RPC: do the plain delete while the
+        // session is still valid so RLS allows it.
+        try {
+          await supabase
+              .from('user_fcm_tokens')
+              .delete()
+              .eq('user_id', userId)
+              .eq('token', token);
+        } catch (_) {}
+      }
+
+      try {
+        await supabase.from('profiles').update({
+          'fcm_token': null,
+        }).eq('id', userId);
+      } catch (_) {}
+    }
+
+    // Even if the database write failed, invalidate the device token so FCM
+    // cannot deliver to this install any more.
+    try {
+      await _messaging.unsubscribeFromTopic('all_users');
+    } catch (_) {}
+    try {
+      await _messaging.deleteToken();
+    } catch (_) {}
+
+    _lastToken = null;
+    _currentUserId = null;
+  }
+
+  /// Fallback used when the auth stream reports `signedOut` for a reason the app
+  /// did not initiate (for example an expired session). The session is already
+  /// gone here, so the database delete may be refused; deleting the Firebase
+  /// token still stops delivery to this device.
   Future<void> _clearTokenForUser(String userId) async {
     try {
       String? token;
@@ -267,11 +341,13 @@ class NotificationService {
         token = null;
       }
       if (token != null && token.isNotEmpty) {
-        await supabase
-            .from('user_fcm_tokens')
-            .delete()
-            .eq('user_id', userId)
-            .eq('token', token);
+        try {
+          await supabase
+              .from('user_fcm_tokens')
+              .delete()
+              .eq('user_id', userId)
+              .eq('token', token);
+        } catch (_) {}
       }
       try {
         await supabase.from('profiles').update({
@@ -282,6 +358,13 @@ class NotificationService {
       if (kDebugMode) {
         debugPrint('FCM token clear error: $e');
       }
+    } finally {
+      try {
+        await _messaging.unsubscribeFromTopic('all_users');
+      } catch (_) {}
+      try {
+        await _messaging.deleteToken();
+      } catch (_) {}
     }
   }
 

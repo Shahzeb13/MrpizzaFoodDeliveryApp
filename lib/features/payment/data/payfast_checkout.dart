@@ -30,6 +30,8 @@ enum PayfastOutcome {
   /// They closed the page before either. Very common: half the customers who
   /// open a payment sheet back out of it.
   cancelled,
+
+  expired,
 }
 
 /// Starts a PayFast checkout for an order that has already been placed.
@@ -80,35 +82,43 @@ class PayfastCheckout {
 
       if (!context.mounted) return null;
 
-      final result = await Navigator.of(context).push<Map<String, dynamic>>(
-        MaterialPageRoute(
-          builder: (_) => PayfastWebView(
-            basketId: d['basket_id'] as String,
-            amount: d['amount'] as String,
-            description: description,
-            customerEmail: customerEmail,
-            customerMobile: customerMobile,
-            merchantId: d['merchant_id'] as String,
-            merchantName: d['merchant_name'] as String,
-            token: token,
-            successUrl: _successUrl,
-            failureUrl: _failureUrl,
-            checkoutUrl: _ipnUrl,
-            isUAT: _isUat,
-            // These fire at the moment the customer reaches the redirect URL.
-            // They say nothing about whether the money moved and must never be
-            // used to mark an order paid — the IPN is the only thing that does.
-            onSuccess: () => messenger.showSnackBar(
-                const SnackBar(content: Text('Confirming your payment...'))),
-            onFailure: () => messenger.showSnackBar(
-                const SnackBar(content: Text('Payment was not completed'))),
-          ),
+      final route = MaterialPageRoute<Map<String, dynamic>>(
+        builder: (_) => PayfastWebView(
+          basketId: d['basket_id'] as String,
+          amount: d['amount'] as String,
+          description: description,
+          customerEmail: customerEmail,
+          customerMobile: customerMobile,
+          merchantId: d['merchant_id'] as String,
+          merchantName: d['merchant_name'] as String,
+          token: token,
+          successUrl: _successUrl,
+          failureUrl: _failureUrl,
+          checkoutUrl: _ipnUrl,
+          isUAT: _isUat,
+          // These fire at the moment the customer reaches the redirect URL.
+          // They say nothing about whether the money moved and must never be
+          // used to mark an order paid — the IPN is the only thing that does.
+          onSuccess: () => messenger.showSnackBar(
+              const SnackBar(content: Text('Confirming your payment...'))),
+          onFailure: () => messenger.showSnackBar(
+              const SnackBar(content: Text('Payment was not completed'))),
         ),
       );
+      final navigation = Navigator.of(context).push<Map<String, dynamic>>(route);
+      final expiryTimer = Timer(const Duration(minutes: 10), () {
+        if (context.mounted && route.isCurrent) {
+          Navigator.of(context)
+              .pop<Map<String, dynamic>>({'status': 'timeout'});
+        }
+      });
+      final result = await navigation;
+      expiryTimer.cancel();
 
       final status = result?['status'];
       if (status == 'success') return PayfastOutcome.reachedSuccess;
       if (status == 'failure') return PayfastOutcome.reachedFailure;
+      if (status == 'timeout') return PayfastOutcome.expired;
       return PayfastOutcome.cancelled;
     } on FunctionException catch (e) {
       onError?.call('Could not start payment (${e.status})');
@@ -159,7 +169,7 @@ class PayfastCheckout {
   /// timeout path, or it would outlive the screen watching it.
   static Future<bool> waitForPaid(
     String orderId, {
-    Duration timeout = const Duration(seconds: 45),
+    Duration timeout = const Duration(minutes: 10),
   }) async {
     final completer = Completer<bool>();
 

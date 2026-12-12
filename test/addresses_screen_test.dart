@@ -84,7 +84,7 @@ void main() {
   }
 
   Future<void> openAddAddressSheet(WidgetTester tester) async {
-    await tester.tap(find.text('Add New Address').last);
+    await tester.tap(find.text('+ Add new address').last);
     await tester.pumpAndSettle();
   }
 
@@ -123,6 +123,35 @@ void main() {
     expect(profileRepository.savedAddressLine, 'Al Mansoor Town, Abbottabad');
     expect(profileRepository.savedLatitude, 34.2045);
     expect(profileRepository.savedLongitude, 73.24);
+  });
+
+  testWidgets('the save button works again for a second address',
+      (tester) async {
+    await pumpAddressesScreen(tester);
+
+    await openAddAddressSheet(tester);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Complete Address Details'),
+      'House 1, Abbottabad',
+    );
+    await tester.tap(find.text('Save Address'));
+    await tester.pumpAndSettle();
+
+    await openAddAddressSheet(tester);
+
+    // The first save used to leave the shared _saving flag set to true, so the
+    // next sheet opened already disabled and stuck on "Saving...".
+    expect(find.text('Saving...'), findsNothing);
+    expect(find.text('Save Address'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Complete Address Details'),
+      'House 2, Abbottabad',
+    );
+    await tester.tap(find.text('Save Address'));
+    await tester.pumpAndSettle();
+
+    expect(profileRepository.savedAddressLine, 'House 2, Abbottabad');
   });
 
   testWidgets('a hand-typed address is saved without coordinates',

@@ -25,6 +25,18 @@ class BranchCatalog {
       );
 }
 
+/// A clear, user-facing reason the order was not placed. The Edge Function
+/// sends validation messages from the database; those must reach the customer
+/// instead of a generic network error.
+class OrderPlacementException implements Exception {
+  final String message;
+
+  const OrderPlacementException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class OrdersRepository {
   /// Resolved lazily, mirroring `RiderRepository`: a test can construct this
   /// without the global Supabase client having been initialised.
@@ -117,19 +129,38 @@ class OrdersRepository {
   /// exists — `redeem_voucher` reads the subtotal and menu items back off the
   /// order rows instead of trusting the cart the customer was shown.
   Future<String> placeOrder(Order order) async {
-    final orderRes = await client
-        .from('orders')
-        .insert(order.toInsertMap())
-        .select('id')
-        .single();
-    final orderId = orderRes['id'] as String;
-
-    if (order.items.isNotEmpty) {
-      await client
-          .from('order_items')
-          .insert(order.items.map((item) => item.toInsertMap(orderId)).toList());
+    late final FunctionResponse response;
+    try {
+      response = await client.functions.invoke(
+        'create-order',
+        body: order.toEdgePayload(),
+      );
+    } on FunctionException catch (error) {
+      // Non-2xx responses are thrown by functions_client with the JSON body
+      // attached as `details`, so the friendly server message survives.
+      final details = error.details;
+      final message = details is Map<String, dynamic>
+          ? details['error']?.toString()
+          : details?.toString();
+      throw OrderPlacementException(_cleanOrderError(message));
     }
 
-    return orderId;
+    final data = response.data;
+    if (data is Map<String, dynamic> && data['ok'] == true) {
+      final orderId = data['order_id']?.toString();
+      if (orderId != null && orderId.isNotEmpty) return orderId;
+    }
+
+    final message = data is Map<String, dynamic>
+        ? data['error']?.toString()
+        : data?.toString();
+    throw OrderPlacementException(_cleanOrderError(message));
+  }
+
+  static String _cleanOrderError(String? message) {
+    if (message == null || message.isEmpty || message == 'null') {
+      return 'The order could not be placed. Please try again.';
+    }
+    return message;
   }
 }

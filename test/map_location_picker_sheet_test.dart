@@ -117,6 +117,16 @@ void main() {
     );
   });
 
+  testWidgets('outside taps do not close the picker', (tester) async {
+    await pumpSheet(tester);
+    await openSheet(tester);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pick your location'), findsOneWidget);
+  });
+
   testWidgets('saying no leaves everything untouched', (tester) async {
     await pumpSheet(tester);
     await openSheet(tester);
@@ -141,6 +151,28 @@ void main() {
       find.text('Address & what the rider should look for'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the address bar is read-only and manual entry is its own sheet',
+      (tester) async {
+    await pumpSheet(tester);
+    await openSheet(tester);
+
+    final addressBar = tester.widget<TextField>(
+      find.byKey(const Key('map-picker-address-readonly')),
+    );
+    expect(addressBar.readOnly, isTrue);
+    expect(addressBar.canRequestFocus, isFalse);
+
+    await tester.tap(find.byKey(const Key('map-picker-manual-entry')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('No map needed. Type where the rider should come.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('manual-address-field')), findsOneWidget);
+    expect(find.text('Save to My Addresses'), findsOneWidget);
   });
 
   testWidgets('confirm cannot be pressed before there is a point',

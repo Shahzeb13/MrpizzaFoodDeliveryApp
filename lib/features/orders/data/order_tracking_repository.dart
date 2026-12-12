@@ -141,7 +141,36 @@ class OrderTrackingRepository {
       );
     }
 
-    return OrderTracking.fromRpcResult(result);
+    return _attachOptionSnapshots(OrderTracking.fromRpcResult(result), orderId);
+  }
+
+  /// The tracking RPC predates selected_options, so the frozen choices are
+  /// joined from order_items in one small read. Failure keeps the order usable:
+  /// options are extra detail, never the reason tracking stops working.
+  Future<OrderTracking?> _attachOptionSnapshots(
+    OrderTracking? tracking,
+    String orderId,
+  ) async {
+    if (tracking == null) return tracking;
+    try {
+      final rows = await client
+          .from('order_items')
+          .select('menu_item_id, selected_options')
+          .eq('order_id', orderId)
+          .timeout(_orderReadTimeout);
+      final labels = <String, List<String>>{};
+      for (final row in (rows as List).whereType<Map<String, dynamic>>()) {
+        final itemId = row['menu_item_id']?.toString() ?? '';
+        final extracted =
+            TrackedOrderItem.extractOptionLabels(row['selected_options']);
+        if (itemId.isNotEmpty && extracted.isNotEmpty) {
+          labels.putIfAbsent(itemId, () => []).addAll(extracted);
+        }
+      }
+      return tracking.withOptionLabels(labels);
+    } catch (_) {
+      return tracking;
+    }
   }
 
   /// The same tracking, refreshed whenever the database says it changed.

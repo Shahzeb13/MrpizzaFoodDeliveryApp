@@ -14,6 +14,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../location/screens/map_location_picker_sheet.dart';
 import '../../menu/data/cart_revalidation.dart';
 import '../../menu/models/menu_item.dart';
+import '../../menu/models/option_group.dart';
 import '../../menu/providers/menu_provider.dart';
 import '../../loyalty/data/loyalty_repository.dart';
 import '../../loyalty/models/loyalty.dart';
@@ -950,6 +951,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 menuItemId: ci.item.id,
                 quantity: ci.quantity,
                 unitPrice: ci.unitPrice,
+                selectedOptions: ci.selectedOptions,
               ),
             )
             .toList(),
@@ -1105,7 +1107,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     // Covers the token call only. The WebView brings its own screen, and putting
     // a blocking barrier over it would stop the customer cancelling — which is
     // the exact thing this flow has to handle.
-    _showProcessingOverlay();
+    _showProcessingOverlay(
+        message: 'Open your wallet app. You will receive the OTP there.');
 
     final outcome = await PayfastCheckout.pay(
       context,
@@ -1124,7 +1127,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     // if a payment did land in the meantime, so this cannot destroy a paid
     // order even if PayFast's IPN beat us to it.
     if (outcome == PayfastOutcome.cancelled ||
-        outcome == PayfastOutcome.reachedFailure) {
+        outcome == PayfastOutcome.reachedFailure ||
+        outcome == PayfastOutcome.expired) {
       return false;
     }
 
@@ -1136,16 +1140,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     if (!mounted) return true;
     _dismissProcessingOverlay();
 
-    // Timed out. The IPN may still be in flight, so the order is KEPT rather
-    // than rolled back — deleting an order that turns out to have been paid is
-    // far worse than leaving one that was not. Saying so beats spinning forever
-    // or claiming it failed.
+    // Ten minutes is PayFast's own limit. The database refuses the rollback if
+    // an IPN landed a paid payment, so this cannot destroy a paid order.
     if (!confirmed) {
-      _showMessage(
-        'We are still confirming your payment. If it goes through it will '
-        'appear on this order shortly.',
-        isError: true,
-      );
+      await PayfastCheckout.discardUnpaidOrder(orderId);
+      forgetDeletedLiveOrder(ref, orderId);
+      return false;
     }
 
     return true;
@@ -1214,6 +1214,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   /// Translates low-level order-insert failures into actionable messages so
   /// the user sees WHY an order failed instead of a generic retry note.
   String _orderErrorText(Object error) {
+    if (error is OrderPlacementException) return error.message;
     if (error is PostgrestException) {
       final code = error.code ?? '';
       final message = error.message.toLowerCase();
@@ -1667,14 +1668,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                         ],
                       ),
                       Text(
-                        '${cartItem.size.name} • ${cartItem.crust.name}',
+                        cartItem.selectedOptions.isNotEmpty
+                            ? formatSelectedOptions(cartItem.selectedOptions)
+                            : '${cartItem.size.name} • ${cartItem.crust.name}',
                         style: const TextStyle(
                           fontFamily: AppTheme.fontFamily,
                           fontSize: 12,
                           color: AppColors.textSecondary,
                         ),
                       ),
-                      if (cartItem.selectedToppings.isNotEmpty)
+                      if (cartItem.selectedOptions.isEmpty &&
+                          cartItem.selectedToppings.isNotEmpty)
                         Text(
                           'Toppings: ${cartItem.selectedToppings.map((t) => t.name).join(', ')}',
                           style: const TextStyle(

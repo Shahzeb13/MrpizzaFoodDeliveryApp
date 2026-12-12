@@ -68,6 +68,8 @@ const String supportHoursText =
     'WhatsApp answer during these hours; email replies within 24 hours.';
 
 const String supportWebsiteUrl = 'https://www.mrpizzapak.com';
+const String supportFacebookUrl =
+    'https://www.facebook.com/mrpizzapakistan/';
 
 /// The email the Support screen composes.
 ///

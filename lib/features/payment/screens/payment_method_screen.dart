@@ -86,8 +86,8 @@ class PaymentMethodScreen extends ConsumerWidget {
               icon: Icons.credit_card_rounded,
               title: PaymentChoice.online.label,
               subtitle:
-                  'Card, JazzCash, EasyPaisa or bank transfer. Pay securely on '
-                  "PayFast's page.",
+                  'Card, JazzCash, EasyPaisa or bank transfer. Open your wallet '
+                  'app when PayFast opens — you will receive the OTP there.',
               badge: 'RECOMMENDED',
               onTap: () => context.pop(PaymentChoice.online),
             ),

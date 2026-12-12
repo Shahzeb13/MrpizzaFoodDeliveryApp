@@ -16,6 +16,7 @@ import '../../profile/providers/address_selection_provider.dart';
 import '../data/delivery_area_options.dart';
 import '../data/location_repository.dart';
 import '../models/captured_location.dart';
+import 'manual_address_sheet.dart';
 
 /// Opens the delivery map as a modal sheet.
 ///
@@ -32,6 +33,7 @@ Future<bool?> showMapLocationPicker(BuildContext context) {
     // the sheet around but could not move the map. The sheet has its own
     // grabber and close button, so it does not need to be draggable.
     enableDrag: false,
+    isDismissible: false,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black54,
     builder: (_) => const MapLocationPickerSheet(),
@@ -72,10 +74,6 @@ class _MapLocationPickerSheetState
   /// rest of the sheet.
   final ValueNotifier<CapturedCoordinates?> _point =
       ValueNotifier<CapturedCoordinates?>(null);
-
-  /// True once the customer has typed in the address field, which stops the
-  /// automatic fill from ever overwriting their own words.
-  bool _landmarkEdited = false;
 
   /// The last address the lookup put in the field, so the next lookup knows
   /// whether the current text is ours to replace or belongs to the customer.
@@ -269,14 +267,13 @@ class _MapLocationPickerSheetState
     // Drop the address into the field too, when the customer has not written
     // their own. This is what stops a pin-only confirm from saving a row called
     // "Pinned location" with nothing a rider could work with. It is a
-    // convenience, never a requirement: no lookup, no harm, the customer types
-    // instead. Their own words always win, whenever they were typed.
+    // convenience, never a requirement: no lookup, no harm. This bar is
+    // read-only; typing happens in the separate manual-address sheet.
     if (name == null || name.isEmpty) return;
-    if (_landmarkEdited) return;
 
     // The field may only be replaced when it still holds what *we* put there.
-    // Anything else is either the customer's own words or the address they came
-    // back to, and overwriting it would drop the place they were standing at.
+    // Anything else is the address the customer came back to, and overwriting
+    // it would drop the place they were standing at.
     final current = _landmarkController.text.trim();
     if (current.isNotEmpty && current != _lastAutoFilledAddress) return;
 
@@ -313,9 +310,7 @@ class _MapLocationPickerSheetState
 
       // A GPS fix usually comes back with a street address, so put it straight
       // into the field rather than making the customer read it off a banner.
-      if (fix.hasAddressText &&
-          !_landmarkEdited &&
-          _landmarkController.text.trim().isEmpty) {
+      if (fix.hasAddressText && _landmarkController.text.trim().isEmpty) {
         _landmarkController.text = fix.addressLine;
         if (mounted) setState(() {});
       }
@@ -377,6 +372,19 @@ class _MapLocationPickerSheetState
   /// on this path — the app state on screen is exactly what is kept.
   void _keepExistingLocation() {
     Navigator.of(context).pop(true);
+  }
+
+  /// Types an address in a sheet with no map, then closes both sheets.
+  ///
+  /// The manual sheet stores the address itself, so this only has to tell the
+  /// caller that a location was chosen. Keeping the map sheet open underneath
+  /// would let the customer "confirm" a stale pin over the typed address.
+  Future<void> _openManualAddressSheet() async {
+    final saved = await showManualAddressSheet(context);
+    if (!mounted || saved != true) return;
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(true);
+    }
   }
 
   Future<void> _onMapCreated(MapboxMap mapboxMap) async {
@@ -475,10 +483,11 @@ class _MapLocationPickerSheetState
         ? availableHeight
         : (media.size.height * 0.92).clamp(280.0, media.size.height).toDouble();
 
-    return AnimatedPadding(
+    // Plain Padding, not AnimatedPadding: the keyboard animates its own inset,
+    // and a second animation on the sheet made the two fight — the keyboard
+    // appeared and was immediately pushed back down.
+    return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
-      duration: const Duration(milliseconds: 150),
-      curve: Curves.easeOut,
       child: Container(
         height: sheetHeight,
         decoration: const BoxDecoration(
@@ -493,16 +502,10 @@ class _MapLocationPickerSheetState
               Expanded(child: _buildMap()),
               _buildBottomBar(keyboardOpen: false),
             ] else ...[
-              if (sheetHeight >= 460)
-                SizedBox(
-                  height: (sheetHeight - 340).clamp(60.0, 130.0),
-                  child: _buildMap(),
-                )
-              else
-                Offstage(
-                  offstage: true,
-                  child: SizedBox(height: 1, child: _buildMap()),
-                ),
+              // Fixed height: deriving it from the live keyboard inset resized
+              // the native map view on every animation frame, which is what
+              // made typing feel like the sheet was fighting the keyboard.
+              SizedBox(height: 100, child: _buildMap()),
               Expanded(
                 child: _buildBottomBar(keyboardOpen: true),
               ),
@@ -673,23 +676,29 @@ class _MapLocationPickerSheetState
   Widget _buildMapUnavailable() {
     return Container(
       color: AppColors.sand,
-      padding: const EdgeInsets.symmetric(horizontal: 34),
-      child: const Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          _UnavailableMapBadge(),
-          SizedBox(height: 16),
-          Text(
-            MapboxConfig.unavailableMessage,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 13.5,
-              height: 1.4,
-              color: AppColors.textSecondary,
-            ),
+      padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 8),
+      child: const Center(
+        // The map area can get short on a small phone now that the sheet also
+        // offers manual entry. Scrolling beats an overflowing fixed column.
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _UnavailableMapBadge(),
+              SizedBox(height: 16),
+              Text(
+                MapboxConfig.unavailableMessage,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: AppTheme.fontFamily,
+                  fontSize: 13.5,
+                  height: 1.4,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -733,25 +742,37 @@ class _MapLocationPickerSheetState
           ),
           const SizedBox(height: 8),
           TextField(
+            key: const Key('map-picker-address-readonly'),
             controller: _landmarkController,
+            // Read-only display of what the pin found. Typing happens in the
+            // separate, map-free sheet so the keyboard never fights the map.
+            readOnly: true,
+            canRequestFocus: false,
+            showCursor: false,
             minLines: 1,
             maxLines: 3,
-            textInputAction: TextInputAction.done,
-            scrollPadding: const EdgeInsets.only(bottom: 80),
-            onSubmitted: (_) => FocusScope.of(context).unfocus(),
-            // One flag, not a diff: once the customer has typed, the automatic
-            // street lookup never touches this field again.
-            onChanged: (_) {
-              _landmarkEdited = true;
-              setState(() {});
-            },
-            decoration: InputDecoration(
-              hintText: _landmarkController.text.isEmpty
-                  ? 'Move the map and we fill this in — '
-                      'then add a gate colour, floor or landmark'
-                  : null,
+            decoration: const InputDecoration(
+              hintText: 'Filled in from the pin — use "Enter address manually" '
+                  'to type your own',
               isDense: true,
-              prefixIcon: const Icon(Icons.edit_location_alt_rounded, size: 19),
+              prefixIcon: Icon(Icons.edit_location_alt_rounded, size: 19),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('map-picker-manual-entry'),
+              onPressed: _isSaving ? null : _openManualAddressSheet,
+              icon: const Icon(Icons.keyboard_alt_outlined, size: 18),
+              label: const Text('Enter address manually'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.primary,
+                side: const BorderSide(color: AppColors.primaryLight),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -928,11 +949,11 @@ class _MapLocationPickerSheetState
           const SizedBox(height: 4),
           Text(
             address.isEmpty
-                ? 'Move the map and we look up the street for you. Add a '
-                    'landmark so the rider can find the door.'
+                ? 'Move the map and we look up the street for you. Use '
+                    '"Enter address manually" to add a landmark.'
                 : 'Confirming saves this to My Addresses and checks out with '
                     'it. The pin is the spot you chose; the text is what the '
-                    'lookup found plus anything you added.',
+                    'lookup found. Use "Enter address manually" to type your own.',
             style: const TextStyle(
               fontFamily: AppTheme.fontFamily,
               fontSize: 10.5,

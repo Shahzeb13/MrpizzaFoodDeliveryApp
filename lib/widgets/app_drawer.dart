@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../core/config/support_config.dart';
 import '../core/providers/role_provider.dart';
 import '../core/routing/route_guard.dart';
 import '../core/theme/neumorphic.dart';
@@ -54,6 +56,29 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
   void _push(String path) {
     Navigator.pop(context);
     context.push(path);
+  }
+
+  Future<void> _openLink(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      try {
+        opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
+      } catch (_) {
+        opened = false;
+      }
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open that link.')),
+      );
+    }
   }
 
   @override
@@ -314,9 +339,9 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                       children: [
                         NeuCircleButton(
                           size: 42,
-                          onTap: () {},
+                          onTap: () => _openLink(supportFacebookUrl),
                           child: const Icon(
-                            Icons.camera_alt_outlined,
+                            Icons.facebook,
                             size: 19,
                             color: Color(0xFF141923),
                           ),
@@ -324,9 +349,9 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                         const SizedBox(width: 14),
                         NeuCircleButton(
                           size: 42,
-                          onTap: () {},
+                          onTap: () => _openLink(supportEmailUri().toString()),
                           child: const Icon(
-                            Icons.close_rounded,
+                            Icons.email_outlined,
                             size: 19,
                             color: Color(0xFF141923),
                           ),
@@ -334,7 +359,7 @@ class _AppDrawerState extends ConsumerState<AppDrawer> {
                         const SizedBox(width: 14),
                         NeuCircleButton(
                           size: 42,
-                          onTap: () {},
+                          onTap: () => _openLink(supportWebsiteUrl),
                           child: const Icon(
                             Icons.language_rounded,
                             size: 19,

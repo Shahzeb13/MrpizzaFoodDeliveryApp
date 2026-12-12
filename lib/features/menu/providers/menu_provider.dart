@@ -10,6 +10,7 @@ import '../data/menu_catalog.dart';
 import '../data/menu_repository.dart';
 import '../models/menu_category.dart';
 import '../models/menu_item.dart';
+import '../models/option_group.dart';
 
 // The category the customer is browsing, as a `categories.id`. Null means the
 // "All" tab, which shows every item rather than one section.
@@ -239,12 +240,14 @@ class CartNotifier extends StateNotifier<CartState> {
     required List<ToppingOption> toppings,
     int quantity = 1,
     String? instructions,
+    List<SelectedOption> selectedOptions = const [],
   }) {
     final cartItemId = CartItem.lineIdentity(
       item.id,
       size,
       crust,
       toppings,
+      selectedOptions,
     );
 
     final existingIndex = state.items.indexWhere((i) => i.id == cartItemId);
@@ -264,6 +267,7 @@ class CartNotifier extends StateNotifier<CartState> {
         size: size,
         crust: crust,
         selectedToppings: toppings,
+        selectedOptions: selectedOptions,
         quantity: quantity,
         specialInstructions: instructions,
       );
